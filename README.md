@@ -23,7 +23,7 @@ the buckets and the AWS profile live in your own `site.env`, and the passwords i
 | `website/breaking-news.txt` | The game's Breaking News box on the login and character-select screens |
 | `website/games.json` | The games the launcher offers (one per flavor) and how it finds each client; `enabled: false` hides one (`/api/games`) |
 | `website/launcher_news.json` | *(optional, not created yet)* The launcher's and website's news cards; absent = the built-in ones (see "News") |
-| `k8s/server/` | The server's manifests (`base`, generic `eks` overlay), vendored from ForeverCore's `eks` branch |
+| `k8s/server/` | The server's manifests (`base`, generic `eks` overlay), vendored from ForeverCore's release branch (then named `eks`) |
 | `k8s/realms/<realm>/` | A realm as deployed: the eks overlay plus that realm's and flavor's versions and settings |
 | `k8s/web/` | The website: ForeverLauncher's `k8s/` at a pinned commit, plus everything in `website/` |
 | `k8s/jobs/` | One-shot Jobs run by hand (`rds-init`) |
@@ -72,9 +72,9 @@ Secrets stay in `secrets.env` in your site folder (`MYSQL_ROOT_PASSWORD`, `DB_PA
 ForeverCore builds and publishes the server images; this repo decides which one a realm runs, on whichever target
 runs it: docker-compose, kind-compose or AWS. A change reaches the game in two steps, each a merged pull request:
 
-1. **Release it in ForeverCore.** Merge the change into ForeverCore's `eks` branch with a Conventional Commit title
+1. **Release it in ForeverCore.** Merge the change into ForeverCore's `release` branch with a Conventional Commit title
    (`feat(bots): …`, `fix(barrens): …`; `pr-title.yml` checks it). release-please keeps one release pull request,
-   `chore(eks): release X.Y.Z`, up to date with the changelog. Versions are semver release candidates of upstream's
+   `chore(release): release X.Y.Z`, up to date with the changelog. Versions are semver release candidates of upstream's
    next release (upstream is at 0.1.42.1, so ours are `0.1.43-rc.1`, `0.1.43-rc.2`, …), published as prereleases named
    "Forever X.Y.Z". Merging it tags `vX.Y.Z`, and `release.yml` builds and
    pushes `forever-trinitycore:vX.Y.Z` and `forever-bot-bridge:vX.Y.Z` to ECR (about 40 minutes, GitHub's arm64
@@ -218,7 +218,7 @@ image (`ghcr.io/blairham/kind-eks`, at the installed version) the first time it 
 
 ## Infrastructure
 
-`terraform/` was moved here from ForeverCore's `eks` branch (`docker/terraform`) with its state unchanged
+`terraform/` was moved here from ForeverCore's release branch (then `eks`, `docker/terraform`) with its state unchanged
 (the same S3 backend, configured in `terraform/`): `make tf-plan` reports no changes. Its own
 README still describes the old paths.
 ForeverCore no longer carries any of it (ForeverCore #25): it builds and publishes the images, and everything about

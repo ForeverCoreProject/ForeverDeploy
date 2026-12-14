@@ -37,7 +37,7 @@ README.md has the layout and the everyday commands; this file is the rules for c
 
 | Component | Built by | Pinned here |
 |---|---|---|
-| world server, bnetserver, bot-bridge images | blairham/ForeverCore (`eks` branch, `release.yml`) | `realms/*/versions.env`, `flavors/*/versions.env` |
+| world server, bnetserver, bot-bridge images | blairham/ForeverCore (`release` branch, `release.yml`) | `realms/*/versions.env`, `flavors/*/versions.env` |
 | website image | blairham/ForeverLauncher (`web-image.yml`, `forever-web:vX.Y.Z` on each release) | `WEB_TAG`, and the `k8s/web` remote ref (move together, both `vX.Y.Z`) |
 | desktop launcher | blairham/ForeverLauncher (release-please) | `LAUNCHER_TAG` |
 | addons | Overseer, Passport, ForeverBinds, Sellswords, ForeverAddons | `website/sources.json` `"tag"` |
