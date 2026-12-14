@@ -96,15 +96,15 @@ variable "ecr_keep_images" {
 variable "github_repositories" {
   description = "GitHub repositories (owner/name) whose Actions may push to the ECR repositories, from any branch."
   type        = list(string)
-  default     = ["blairham/ForeverCore", "blairham/ForeverCoreLauncher"]
+  default     = ["blairham/ForeverCore", "blairham/ForeverLauncher"]
 }
 
 variable "github_oidc_subjects" {
   description = "Each repository's OIDC subject prefix (its tokens' sub before \":ref:...\"). The repositories use the immutable subject, with owner and repository ids: gh api repos/<repo>/actions/oidc/customization/sub, field sub_claim_prefix."
   type        = map(string)
   default = {
-    "blairham/ForeverCore"         = "repo:blairham@5043780/ForeverCore@1493187857"
-    "blairham/ForeverCoreLauncher" = "repo:blairham@5043780/ForeverCoreLauncher@1495311160"
+    "blairham/ForeverCore"     = "repo:blairham@5043780/ForeverCore@1493187857"
+    "blairham/ForeverLauncher" = "repo:blairham@5043780/ForeverLauncher@1495311160"
   }
 }
 

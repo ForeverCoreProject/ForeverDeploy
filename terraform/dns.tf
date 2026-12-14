@@ -79,7 +79,7 @@ resource "aws_acm_certificate_validation" "web" {
   validation_record_fqdns = [for r in aws_route53_record.web_validation : r.fqdn]
 }
 
-# The ALB belongs to the website's Ingress (ForeverCoreLauncher k8s/), which names it forever-web; it exists
+# The ALB belongs to the website's Ingress (ForeverLauncher k8s/), which names it forever-web; it exists
 # only after that Ingress is applied, hence the second apply with website_alb_ready = true.
 data "aws_lb" "web" {
   count = local.dns_enabled && var.website_alb_ready ? 1 : 0

@@ -21,5 +21,5 @@ To make it live, in order:
    needs no bot-chat.
 6. **The k8s realm.** `k8s/realms/classic/`, from the forever realm with `nameSuffix: -classic`, its own game-data
    claim and the image above; then `ENABLED=1` in `realms/classic/realm.env`.
-7. **The launcher.** `website/games.json` lists the game for the launcher's game picker (ForeverCoreLauncher);
+7. **The launcher.** `website/games.json` lists the game for the launcher's game picker (ForeverLauncher);
    `"enabled": true` there once the realm is up.

@@ -3,7 +3,7 @@
 Where the Forever realms are defined and launched: every **flavor** (server codebase and client), every **realm**
 (PvE, PvP, RP, …), the **website**, the **launcher**
 release it hands out, the **addons** it lists, the **news** in the game and the launcher, and the AWS infrastructure
-under all of it. Nothing here builds an image: `blairham/ForeverCore` builds the server, `blairham/ForeverCoreLauncher`
+under all of it. Nothing here builds an image: `blairham/ForeverCore` builds the server, `blairham/ForeverLauncher`
 the website and the launcher. This repo decides **which** build runs **where**, with **what** settings.
 
 Public. Nothing account-specific is in git: the AWS account and registry, the database host, the realm's address,
@@ -25,7 +25,7 @@ the buckets and the AWS profile live in your own `site.env`, and the passwords i
 | `website/launcher_news.json` | *(optional, not created yet)* The launcher's and website's news cards; absent = the built-in ones (see "News") |
 | `k8s/server/` | The server's manifests (`base`, generic `eks` overlay), vendored from ForeverCore's `eks` branch |
 | `k8s/realms/<realm>/` | A realm as deployed: the eks overlay plus that realm's and flavor's versions and settings |
-| `k8s/web/` | The website: ForeverCoreLauncher's `k8s/` at a pinned commit, plus everything in `website/` |
+| `k8s/web/` | The website: ForeverLauncher's `k8s/` at a pinned commit, plus everything in `website/` |
 | `k8s/jobs/` | One-shot Jobs run by hand (`rds-init`) |
 | `compose/` | The same realm as compose services (local) and through kind-compose onto EKS |
 | `terraform/` | The cluster, node groups, RDS, ECR, data bucket, GitHub OIDC roles |
@@ -98,13 +98,13 @@ Going back is the same step with the previous tag. Every published release is st
 
 ## Releasing a website change
 
-The website (`SITE_WEBSITE_URL` in your site.env) is built from ForeverCoreLauncher's
+The website (`SITE_WEBSITE_URL` in your site.env) is built from ForeverLauncher's
 `web/`. Deploying it restarts only the `web` pod; no game server, no player is affected.
 
-1. **Merge the change in ForeverCoreLauncher** (CI runs the website tests).
+1. **Merge the change in ForeverLauncher** (CI runs the website tests).
 2. **Build and push the image** from that commit, on this Mac (arm64, like the nodes):
    ```sh
-   cd ForeverCoreLauncher && git checkout main && git pull
+   cd ForeverLauncher && git checkout main && git pull
    set -a; . ~/.config/forever/eks/site.env; set +a; R=$SITE_REGISTRY; SHA=$(git rev-parse --short HEAD)
    aws ecr get-login-password --region "$AWS_REGION" \
      | docker login -u AWS --password-stdin $R
@@ -124,11 +124,11 @@ Going back is the same steps with the previous `WEB_TAG` and ref; every image st
 
 ## Releasing a launcher or addon version
 
-Nothing is built here: the launcher is released by ForeverCoreLauncher's release-please, each addon by its own
+Nothing is built here: the launcher is released by ForeverLauncher's release-please, each addon by its own
 repository. This repo only says which release players get.
 
 - **Launcher:** set `LAUNCHER_TAG` in `versions.env` (e.g. `v1.7.0`) to a published release of
-  blairham/ForeverCoreLauncher, then `make web-diff` (the `LAUNCHER_TAG` env changes) and `make web-apply`. The
+  blairham/ForeverLauncher, then `make web-diff` (the `LAUNCHER_TAG` env changes) and `make web-apply`. The
   website's downloads and self-update follow it at once. Check with `curl -sI <site>/download/macos`.
 - **An addon:** set its `"tag"` in `website/sources.json` to a published release of that repository (an entry with
   no `"tag"` follows the latest release), then `make web-diff` and `make web-apply`. A tag GitHub does not know drops
