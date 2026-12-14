@@ -101,22 +101,16 @@ Going back is the same step with the previous tag. Every published release is st
 The website (`SITE_WEBSITE_URL` in your site.env) is built from ForeverLauncher's
 `web/`. Deploying it restarts only the `web` pod; no game server, no player is affected.
 
-1. **Merge the change in ForeverLauncher** (CI runs the website tests).
-2. **Build and push the image** from that commit, on this Mac (arm64, like the nodes):
-   ```sh
-   cd ForeverLauncher && git checkout main && git pull
-   set -a; . ~/.config/forever/eks/site.env; set +a; R=$SITE_REGISTRY; SHA=$(git rev-parse --short HEAD)
-   aws ecr get-login-password --region "$AWS_REGION" \
-     | docker login -u AWS --password-stdin $R
-   docker build -t $R/forever-web:$SHA web && docker push $R/forever-web:$SHA
-   ```
-   Optional smoke test before pushing: `docker run --rm -p 18088:8000 -e DB_PASSWORD=x -e SOAP_PASSWORD=x
-   $R/forever-web:$SHA`, then `curl localhost:18088/healthz` (the app listens on **8000**; startup takes a few
-   seconds while it fetches the addon zips).
-3. **Deploy it here**, on a branch: set `WEB_TAG` in `versions.env` to the short SHA **and** the `?ref=` in
-   `k8s/web/kustomization.yaml` to the full SHA of the same commit (the manifests and the image must match).
-   `make web-diff` should show the image (plus any manifest change from that commit); open and merge the pull request,
+1. **Merge the change in ForeverLauncher** (CI runs the website tests), then **merge its release PR**
+   (`chore(main): release X.Y.Z`). The release's Website image job pushes `forever-web:vX.Y.Z` to ECR, built from
+   the `vX.Y.Z` tag; a version tag is never overwritten.
+2. **Deploy it here**, on a branch: set `WEB_TAG` in `versions.env` **and** the `?ref=` in
+   `k8s/web/kustomization.yaml` to that same `vX.Y.Z` (the manifests and the image must match).
+   `make web-diff` should show the image (plus any manifest change in that release); open and merge the pull request,
    then from `main`: `make web-apply` and `kubectl --context forever -n forever rollout status deploy/web`.
+3. **A fix that cannot wait for a release:** every ForeverLauncher `main` commit is also pushed as
+   `forever-web:<short SHA>`. Pin `WEB_TAG` to that short SHA and the `?ref=` to the full SHA of the same commit, and
+   go back to a version at the next release.
 4. **Check it live**: `curl -s <site>/api/games`, `<site>/api/news`, and `curl -sI <site>/download/macos` (the
    redirect names the launcher version). `make web-diff` afterwards shows nothing.
 
