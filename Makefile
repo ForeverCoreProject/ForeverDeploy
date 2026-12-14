@@ -174,6 +174,7 @@ kc-ps: kc-render
 #   make local-up        cluster, images, objects, game data, databases, then the realm through kind-compose
 #   make local-down      the realm's services (the cluster, its databases and data stay)
 #   make local-delete    the whole cluster (and its kind-forever context)
+# kind-eks itself: brew install blairham/tap/kind-eks (or KIND_EKS=<path> for a checkout's build)
 KIND_EKS       ?= kind-eks
 KE              = $(KIND_EKS) -c build/kind-eks.yml
 LOCAL_KUBECTL  := kubectl --context kind-forever -n $(NAMESPACE)
