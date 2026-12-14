@@ -63,8 +63,8 @@ Then, in order (details in `../k8s/README.md`, "AWS EKS"):
 2. create the namespace, `forever-secrets` (passwords), `forever-certs` (server cert/key + CA cert) and the
    `mysql-init` / `overrides` ConfigMaps;
 3. set the GitHub repository variables `AWS_ECR_PUSH_ROLE_ARN` = `github_actions_role_arn` and `AWS_ACCOUNT_ID` =
-   `aws_account_id` in both repositories, and run the Images (ForeverCore) and Website image (ForeverLauncher)
-   workflows;
+   `aws_account_id` in both repositories; ForeverCore's Images workflow pushes the server images with each release,
+   and ForeverLauncher's Website image workflow pushes `forever-web:<short SHA>` for every commit on its `main`;
 4. `terraform output -raw eks_params_env > ../k8s/overlays/eks/params.env`, set the image registry and tag in the
    overlay, `kubectl --context forever apply -k ../k8s/overlays/eks`;
 5. the website (ForeverLauncher `k8s/README.md`), then `website_alb_ready = true` and `terraform apply` again for
