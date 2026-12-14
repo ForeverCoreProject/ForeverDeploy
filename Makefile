@@ -11,7 +11,8 @@
 #   make versions        every pinned version in one table
 #   make tf-plan         terraform (AWS_PROFILE is set for you)
 #   make compose-config  the realm as compose services, fully resolved
-#   make kc-dry-run      the realm through kind-compose onto EKS, server-side dry run
+#   make kc-dry-run      the realm through kind-compose onto EKS, server-side dry run (KC_TARGET=local: this machine)
+#   make local-up        the realm on an EKS-shaped kind cluster on this machine (local/kind-eks.yml)
 
 SHELL        := /bin/bash
 .SHELLFLAGS  := -eu -o pipefail -c
@@ -139,12 +140,103 @@ compose-up: site-env
 compose-down: site-env
 	REALM=$(REALM) $(COMPOSE) down
 
-# kind-compose onto EKS (compose/kind-compose.yml). There is no kc-up: the cut-over from the kustomize objects is not
-# decided (README.md, "kind-compose").
-KCOMPOSE ?= go run github.com/blairham/kind-compose/cmd/kind-compose@v0.2.0
-kc-dry-run: site-env
+# --- kind-compose ----------------------------------------------------------------------------------------------------
+# The realm as compose services on a cluster (compose/kind-compose.yml): KC_TARGET=eks is the live cluster, local the
+# same cluster's shape on this machine. kc-up and kc-down refuse eks: that cut-over from the kustomize objects is not
+# decided (README.md, "kind-compose"); local runs it end to end (make local-up).
+KCOMPOSE  ?= go run github.com/blairham/kind-compose/cmd/kind-compose@v0.2.0
+KC_TARGET ?= eks
+KC_ENV     = $(ENV_FILES) --env-file build/env/params.env $(if $(filter local,$(KC_TARGET)),--env-file local/local.env)
+KC         = REALM=$(REALM) $(KCOMPOSE) -c build/kind-compose.yml -target $(KC_TARGET) $(KC_ENV)
+
+.PHONY: kc-render kc-up kc-down kc-ps local-up local-down local-delete local-cluster local-images local-objects \
+        local-data local-db
+
+# build/kind-compose.yml and build/env/: the targets and env files with your site's values filled in
+kc-render: site-env
 	@$(SUBST) compose/kind-compose.yml | $(NO_TOKENS) | \
 	  sed 's#compose: \[docker-compose.yml, docker-compose.eks.yml\]#compose: [../compose/docker-compose.yml, ../compose/docker-compose.eks.yml]#' \
 	  > build/kind-compose.yml
 	@$(SUBST) k8s/server/eks/params.env > build/env/params.env
-	REALM=$(REALM) $(KCOMPOSE) -c build/kind-compose.yml $(ENV_FILES) --env-file build/env/params.env --dry-run up -d
+
+kc-dry-run: kc-render
+	$(KC) --dry-run up -d
+kc-up: kc-render
+	@[ "$(KC_TARGET)" = local ] || { echo "kc-up runs only KC_TARGET=local (the eks cut-over is not decided)"; exit 1; }
+	$(KC) up -d
+kc-down: kc-render
+	@[ "$(KC_TARGET)" = local ] || { echo "kc-down runs only KC_TARGET=local"; exit 1; }
+	$(KC) down
+kc-ps: kc-render
+	$(KC) ps
+
+# --- local: the forever EKS cluster's shape on this machine (local/kind-eks.yml, built by kind-eks) ------------------
+#   make local-up        cluster, images, objects, game data, databases, then the realm through kind-compose
+#   make local-down      the realm's services (the cluster, its databases and data stay)
+#   make local-delete    the whole cluster (and its kind-forever context)
+KIND_EKS       ?= kind-eks
+KE              = $(KIND_EKS) -c build/kind-eks.yml
+LOCAL_KUBECTL  := kubectl --context kind-forever -n $(NAMESPACE)
+LOCAL_COMPOSE   = docker compose --project-directory compose $(ENV_FILES) --env-file build/env/params.env \
+                  --env-file local/local.env -f compose/docker-compose.yml -f compose/docker-compose.eks.yml
+# The objects the compose files name as external: on EKS the kustomize overlay made them; here the same ones
+LOCAL_OBJECTS  := select((.kind == "PersistentVolumeClaim") or (.kind == "ServiceAccount") or \
+                  (.kind == "ConfigMap" and .metadata.name == "overrides"))
+
+build/kind-eks.yml: local/kind-eks.yml build/site.sed
+	@$(SUBST) local/kind-eks.yml | $(NO_TOKENS) > $@
+
+local-up: local-cluster local-images local-objects local-data local-db
+	$(MAKE) --no-print-directory kc-up KC_TARGET=local
+
+local-down:
+	$(MAKE) --no-print-directory kc-down KC_TARGET=local
+
+local-delete: build/kind-eks.yml
+	$(KE) delete
+
+# The cluster and its stand-ins (RDS, S3, Pod Identity, the NLB class, the gpu node group, metrics-server). RDS's
+# master password is secrets.env's, as on AWS.
+local-cluster: build/kind-eks.yml
+	@set -a; . $(SECRETS); set +a; $(KE) create
+
+# The ECR images the realm runs, pulled into docker if missing (needs AWS_PROFILE), then loaded into the default node
+# group, where the servers run: their references stay the ECR ones, and the nodes never pull them.
+local-images: kc-render build/kind-eks.yml
+	@imgs=$$(REALM=$(REALM) $(LOCAL_COMPOSE) config --images | grep '^$(SITE_REGISTRY)/' | sort -u); \
+	[ -n "$$imgs" ] || { echo "no $(SITE_REGISTRY) images in the compose files" >&2; exit 1; }; \
+	missing=$$(for i in $$imgs; do docker image inspect $$i >/dev/null 2>&1 || echo $$i; done); \
+	if [ -n "$$missing" ]; then \
+	  aws ecr get-login-password | docker login --username AWS --password-stdin $(SITE_REGISTRY); \
+	  for i in $$missing; do docker pull $$i; done; \
+	fi; \
+	$(KE) load -node-group default $$imgs
+
+# The external objects (claims, service account, the overrides ConfigMap), the certificates copied from the live
+# cluster's forever-certs Secret (read-only there), and the Secrets k8s/jobs/rds-init.yaml reads, from secrets.env.
+local-objects: build/site.sed
+	@$(LOCAL_KUBECTL) create namespace $(NAMESPACE) --dry-run=client -o yaml | $(LOCAL_KUBECTL) apply -f - >/dev/null
+	@$(RENDER) k8s/realms/$(REALM) | yq '$(LOCAL_OBJECTS)' | $(LOCAL_KUBECTL) apply -f -
+	@$(LOCAL_KUBECTL) get secret forever-certs >/dev/null 2>&1 || \
+	  $(KUBECTL) get secret forever-certs -o json | \
+	  jq '{apiVersion, kind, type, data, metadata: {name: .metadata.name}}' | $(LOCAL_KUBECTL) apply -f -
+	@set -a; . $(SECRETS); set +a; \
+	  $(LOCAL_KUBECTL) create secret generic forever-secrets --from-literal=DB_PASSWORD="$$DB_PASSWORD" \
+	    --dry-run=client -o yaml | $(LOCAL_KUBECTL) apply -f - >/dev/null; \
+	  $(LOCAL_KUBECTL) create secret generic rds-admin --from-literal=password="$$RDS_ADMIN_PASSWORD" \
+	    --dry-run=client -o yaml | $(LOCAL_KUBECTL) apply -f - >/dev/null
+	@echo "objects ready in $(NAMESPACE)"
+
+# The game data: downloaded once from the real bucket (read-only) into build/game-data, then put in the local bucket
+# of the same name, which game-data-sync copies from with its Pod Identity credentials, as on EKS.
+local-data: build/kind-eks.yml
+	@mkdir -p build/game-data
+	aws s3 sync "s3://$(SITE_DATA_BUCKET)/data/" build/game-data/ --only-show-errors
+	$(KE) s3 sync build/game-data "s3://$(SITE_DATA_BUCKET)/data"
+
+# The databases and the trinity user on the RDS stand-in: the same Job as on RDS (k8s/jobs/rds-init.yaml)
+local-db: build/site.sed
+	@$(LOCAL_KUBECTL) delete job rds-init --ignore-not-found >/dev/null
+	@$(SUBST) k8s/jobs/rds-init.yaml | $(NO_TOKENS) | $(LOCAL_KUBECTL) apply -f - >/dev/null
+	@$(LOCAL_KUBECTL) wait --for=condition=complete job/rds-init --timeout=180s
+	@$(LOCAL_KUBECTL) logs job/rds-init | tail -3
