@@ -197,10 +197,28 @@ client build and game data, and its own login server (3.3.5 uses `authserver`, n
 
 ## kind-compose
 
-`compose/kind-compose.yml` targets the live cluster. `make kc-dry-run` is a server-side dry run and changes nothing;
-today it is clean except three Service `clusterIP` conflicts (worldserver, bnetserver, bot-chat), which are the
-cut-over from the kustomize objects. That cut-over is not decided, so there is no `kc-up`; the plan and what was
-found so far are in `docs/kind-compose-cutover.md`.
+`compose/kind-compose.yml` has two targets that run the same compose files with the same settings:
+
+- **eks**, the live cluster. `make kc-dry-run` is a server-side dry run and changes nothing; today it is clean except
+  three Service `clusterIP` conflicts (worldserver, bnetserver, bot-chat), which are the cut-over from the kustomize
+  objects. That cut-over is not decided, so `kc-up` and `kc-down` refuse this target; the plan and what was found
+  so far are in `docs/kind-compose-cutover.md`.
+- **local**, the same cluster's shape on this machine: `local/kind-eks.yml` describes it for kind-eks
+  (`blairham/kind-eks`) — the node groups, `gp3`, the NLB class, the RDS endpoint, the data bucket and
+  game-data-sync's Pod Identity association, each served by a local stand-in, with your site's values filled in from
+  `site.env`. The only setting that differs is `PUBLIC_ADDRESS` (`local/local.env`).
+
+```sh
+make local-up       # cluster, ECR images, external objects, game data, databases, then kind-compose up
+make kc-ps KC_TARGET=local
+make local-down     # the services; the cluster, databases and data stay
+make local-delete   # everything
+```
+
+The game client connects to `127.0.0.1` (1119, 8081, 8085). `local-up` only reads from AWS: the images from ECR, the
+game data from the bucket and `forever-certs` from the live cluster. Every step re-runs safely. It needs `kind-eks`
+on your `PATH` (or `KIND_EKS=<path>`) and its image (`make image` in kind-eks); kind-eks adds the `kind-forever`
+context to your kubeconfig without changing your current one.
 
 ## Infrastructure
 

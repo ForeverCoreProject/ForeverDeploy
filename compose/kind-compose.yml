@@ -1,4 +1,10 @@
-# kind-compose target for docker-compose.eks.yml. See that file's header.
+# kind-compose targets for docker-compose.eks.yml. See that file's header.
+#
+# Both targets run the same compose files with the same settings; only the cluster differs. local is the forever EKS
+# cluster's shape on this machine (local/kind-eks.yml, built by kind-eks, which adds the kind-forever context to your
+# kubeconfig): the same node groups, gp3, the RDS endpoint name, the data bucket and its Pod Identity association, and
+# the NLB class, served by local stand-ins. The one setting that differs is the realm's public address
+# (local/local.env). make local-up.
 name: forever
 compose: [docker-compose.yml, docker-compose.eks.yml]
 targets:
@@ -8,7 +14,7 @@ targets:
     registry: SITE_REGISTRY
     storageClass: gp3
     # the live "game" NLB: same name and Elastic IPs, so the players' address never changes
-    publish:
+    publish: &game-nlb
       type: loadBalancer
       name: game
       loadBalancerClass: service.k8s.aws/nlb
@@ -20,3 +26,8 @@ targets:
         service.beta.kubernetes.io/aws-load-balancer-eip-allocations: "SITE_GAME_EIP_ALLOCATIONS"
         service.beta.kubernetes.io/aws-load-balancer-target-group-attributes: preserve_client_ip.enabled=true
         service.beta.kubernetes.io/aws-load-balancer-attributes: load_balancing.cross_zone.enabled=true
+  local:
+    context: kind-forever
+    namespace: forever
+    storageClass: gp3
+    publish: *game-nlb

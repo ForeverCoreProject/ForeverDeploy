@@ -1,0 +1,45 @@
+# The forever EKS cluster as a local kind cluster, for kind-eks (blairham/kind-eks): the same node groups, storage
+# classes, load balancer class, RDS endpoint, data bucket and Pod Identity association as terraform/, so
+# compose/kind-compose.yml's local target runs the realm exactly as its eks target does. make local-up renders it
+# (your site.env values filled in) to build/kind-eks.yml and builds the cluster.
+name: forever
+region: us-east-1
+
+# terraform/main.tf eks_managed_node_groups: default, and gpu (label + taint; gpu.tf's device plugin advertises one GPU)
+nodeGroups:
+  - name: default
+  - name: gpu
+    labels: { forever/workload: gpu }
+    taints: [{ key: nvidia.com/gpu, value: "true", effect: NoSchedule }]
+    gpus: 1
+
+# terraform/main.tf storage classes (EBS CSI)
+storageClasses: [gp3, gp3-mysql]
+
+# the AWS Load Balancer Controller's NLB class (compose/kind-compose.yml publish:); ports land on this machine
+loadBalancer:
+  classes: [service.k8s.aws/nlb]
+  address: 127.0.0.1
+
+# terraform/rds.tf: MySQL 8.4, master user admin (password from secrets.env, as on AWS), and its parameter group.
+# The endpoint is the real one: inside the cluster it resolves to this stand-in, so DB_HOST is unchanged.
+rds:
+  - endpoint: SITE_DB_HOST
+    engine: mysql
+    version: "8.4"
+    masterUsername: admin
+    masterPassword: ${RDS_ADMIN_PASSWORD}
+    parameters:
+      log_bin_trust_function_creators: "1"
+      max_allowed_packet: "268435456"
+
+# terraform/data.tf: the private game data bucket, same name (seeded by make local-data from the real one, read-only)
+s3:
+  buckets: [SITE_DATA_BUCKET]
+
+# terraform/data.tf data_sync_pod_identity: read-only on the bucket for forever/game-data-sync
+podIdentity:
+  - namespace: forever
+    serviceAccount: game-data-sync
+    roleArn: arn:aws:iam::000000000000:role/forever-game-data-sync
+    s3: { read: [SITE_DATA_BUCKET] }
