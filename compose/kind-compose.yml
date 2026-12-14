@@ -1,0 +1,22 @@
+# kind-compose target for docker-compose.eks.yml. See that file's header.
+name: forever
+compose: [docker-compose.yml, docker-compose.eks.yml]
+targets:
+  eks:
+    context: forever
+    namespace: forever
+    registry: SITE_REGISTRY
+    storageClass: gp3
+    # the live "game" NLB: same name and Elastic IPs, so the players' address never changes
+    publish:
+      type: loadBalancer
+      name: game
+      loadBalancerClass: service.k8s.aws/nlb
+      annotations:
+        service.beta.kubernetes.io/aws-load-balancer-type: external
+        service.beta.kubernetes.io/aws-load-balancer-scheme: internet-facing
+        service.beta.kubernetes.io/aws-load-balancer-nlb-target-type: ip
+        service.beta.kubernetes.io/aws-load-balancer-name: forever-game
+        service.beta.kubernetes.io/aws-load-balancer-eip-allocations: "SITE_GAME_EIP_ALLOCATIONS"
+        service.beta.kubernetes.io/aws-load-balancer-target-group-attributes: preserve_client_ip.enabled=true
+        service.beta.kubernetes.io/aws-load-balancer-attributes: load_balancing.cross_zone.enabled=true

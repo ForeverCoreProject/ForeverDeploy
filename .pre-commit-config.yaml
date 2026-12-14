@@ -1,0 +1,38 @@
+# Pre-commit configuration for ForeverDeploy. Install: pre-commit install
+# The whitespace fixers skip realms/, website/ and shared/: those files become ConfigMaps byte for byte, and a fixer
+# adding a final newline changes what the game and the website serve (and shows up in every `make diff`).
+repos:
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v6.0.0
+    hooks:
+      - id: trailing-whitespace
+        exclude: ^(realms|website|shared)/
+      - id: end-of-file-fixer
+        exclude: ^(realms|website|shared)/
+      - id: check-yaml
+        args: ['--allow-multiple-documents', '--unsafe']   # compose's !override and !reset tags
+      - id: check-json
+      - id: check-added-large-files
+      - id: detect-private-key
+
+  - repo: https://github.com/blairham/pre-commit-hooks
+    rev: v0.4.0
+    hooks:
+      - id: check-conflict-markers
+
+  - repo: https://github.com/golangci/misspell
+    rev: v0.8.0
+    hooks:
+      - id: misspell
+        args: [-locale, US, -error]
+        files: \.(md|ya?ml|tf)$
+
+  - repo: https://github.com/antonbabenko/pre-commit-terraform
+    rev: v1.105.0
+    hooks:
+      - id: terraform_fmt
+
+  - repo: https://github.com/gitleaks/gitleaks
+    rev: v8.30.1
+    hooks:
+      - id: gitleaks

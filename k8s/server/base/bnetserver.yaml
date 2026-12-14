@@ -1,0 +1,44 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: bnetserver
+spec:
+  selector: { app: bnetserver }
+  ports:
+    - { name: bnet, port: 1119, targetPort: 1119 }
+    - { name: login, port: 8081, targetPort: 8081 }
+---
+# The overlay adds the "certs" volume (forever.cert.pem, forever.key.pem).
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: bnetserver
+spec:
+  replicas: 1
+  strategy: { type: Recreate }
+  selector: { matchLabels: { app: bnetserver } }
+  template:
+    metadata: { labels: { app: bnetserver } }
+    spec:
+      # bnetserver refuses to start unless it can resolve LoginREST.ExternalAddress/LocalAddress (both
+      # trinity.actual.battle.net, see entrypoint.sh). Clients are sent the name, not this address, so any IP will do.
+      hostAliases:
+        - ip: "127.0.0.1"
+          hostnames: ["trinity.actual.battle.net"]
+      containers:
+        - name: bnetserver
+          image: forever-trinitycore:latest
+          imagePullPolicy: IfNotPresent
+          args: ["bnetserver"]
+          envFrom: [{ configMapRef: { name: forever-env } }]
+          env:
+            - name: DB_PASSWORD
+              valueFrom: { secretKeyRef: { name: forever-secrets, key: DB_PASSWORD } }
+          ports: [{ containerPort: 1119 }, { containerPort: 8081 }]
+          volumeMounts:
+            - { name: certs, mountPath: /opt/trinitycore/certs, readOnly: true }
+            - { name: overrides, mountPath: /opt/trinitycore/overrides, readOnly: true }
+            - { name: logs, mountPath: /opt/trinitycore/logs }
+      volumes:
+        - { name: overrides, configMap: { name: overrides } }
+        - { name: logs, emptyDir: {} }

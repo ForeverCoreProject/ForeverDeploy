@@ -1,0 +1,40 @@
+# One-off: create the five databases and the trinity user on RDS (same SQL as docker/mysql-init/01-trinity.sh).
+apiVersion: batch/v1
+kind: Job
+metadata: { name: rds-init, namespace: forever }
+spec:
+  backoffLimit: 3
+  ttlSecondsAfterFinished: 3600
+  template:
+    spec:
+      restartPolicy: Never
+      containers:
+        - name: init
+          image: mysql:8.4
+          env:
+            - { name: DB_HOST, value: SITE_DB_HOST }
+            - { name: DB_USER, value: trinity }
+            - name: DB_PASSWORD
+              valueFrom: { secretKeyRef: { name: forever-secrets, key: DB_PASSWORD } }
+            - name: ADMIN_PASSWORD
+              valueFrom: { secretKeyRef: { name: rds-admin, key: password } }
+          command:
+            - sh
+            - -c
+            - |
+              set -e
+              MYSQL_PWD="$ADMIN_PASSWORD" mysql -h"$DB_HOST" -uadmin --ssl-mode=REQUIRED <<SQL
+              CREATE DATABASE IF NOT EXISTS auth       DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+              CREATE DATABASE IF NOT EXISTS characters DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+              CREATE DATABASE IF NOT EXISTS world      DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+              CREATE DATABASE IF NOT EXISTS hotfixes   DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+              CREATE DATABASE IF NOT EXISTS playerbot  DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci;
+              CREATE USER IF NOT EXISTS '$DB_USER'@'%' IDENTIFIED BY '$DB_PASSWORD';
+              GRANT ALL PRIVILEGES ON auth.*       TO '$DB_USER'@'%';
+              GRANT ALL PRIVILEGES ON characters.* TO '$DB_USER'@'%';
+              GRANT ALL PRIVILEGES ON world.*      TO '$DB_USER'@'%';
+              GRANT ALL PRIVILEGES ON hotfixes.*   TO '$DB_USER'@'%';
+              GRANT ALL PRIVILEGES ON playerbot.*  TO '$DB_USER'@'%';
+              FLUSH PRIVILEGES;
+              SQL
+              MYSQL_PWD="$DB_PASSWORD" mysql -h"$DB_HOST" -u"$DB_USER" -N -e "SHOW DATABASES; SELECT VERSION();"

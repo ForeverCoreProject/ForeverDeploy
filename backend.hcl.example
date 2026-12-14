@@ -1,0 +1,8 @@
+# Terraform's S3 backend for your deployment. Copy to ~/.config/forever/eks/backend.hcl; `make tf-init` passes it as
+# -backend-config. Create the bucket by hand first (versioned, private), so a destroy never takes the state with it.
+bucket       = "<your-tfstate-bucket>"
+key          = "forever/eks/terraform.tfstate"
+region       = "us-east-1"
+profile      = "<your-aws-profile>"
+encrypt      = true
+use_lockfile = true

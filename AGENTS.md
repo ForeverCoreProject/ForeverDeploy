@@ -1,0 +1,53 @@
+# AGENTS.md — ForeverDeploy
+
+The deployment of the Forever realms: which build of every component runs, with which settings, in which cluster.
+README.md has the layout and the everyday commands; this file is the rules for changing it.
+
+## Rules
+
+- **This repo is the source of truth for what runs.** Never `kubectl set image`, `kubectl edit` or `kubectl apply`
+  something that is not committed here: change the file, `make diff`, apply, commit and push. A hand change is
+  reverted by the next apply.
+- **Pull before you apply.** The website's admin API edits `overrides` and `forever-env`, and the launcher's Bots tab
+  sets `BOT_BRIDGE_MODEL`, in the cluster. `make realm-pull REALM=<realm>` brings those edits into the repo; review
+  them with `git diff` and commit them before any realm apply.
+- **Read `make diff` before every apply.** Only the changes you meant should be there. A change to a world server's
+  pod template (any image tag, env, resources) restarts it and **kicks every player on that realm**: check who is
+  online first (bots on this realm have low account ids, so filter by character, not by account), and do it only
+  when the maintainer has said to.
+- **Jobs are one-shots.** The realm render includes `game-data-sync` and `bot-chat-pull`, but `make realm-apply`
+  leaves them out; `make realm-jobs JOB=<name>` re-runs one deliberately (re-running game-data-sync re-copies the game
+  data from S3).
+- **`realms/`, `website/` and `shared/` are served byte for byte** (they become ConfigMaps). Editors and hooks must not
+  add or strip a final newline there; the pre-commit fixers skip them.
+- **Env files take no inline comments.** `KEY=value  # note` makes the comment part of the value. Comments go on their
+  own line.
+- **Nothing account-specific enters this repo — it is public.** Secrets live in the site folder's `secrets.env` and
+  the cluster's Secrets; the AWS account id and registry, database host, realm address, Elastic IP allocations,
+  bucket names, AWS profile and organization details live in the site folder's `site.env` (README, "Your site"). In
+  the repo, write a `SITE_*` token (and add its key to `site.env.example`) wherever such a value is needed. Before
+  every commit, `git grep` for the account id and the other site values must find nothing.
+- **No kind-compose cut-over** (`kcompose up` against the live cluster) without the maintainer's go-ahead on the day.
+  `make kc-dry-run` is always safe.
+- **Terraform** runs only through `make tf-plan` / `make tf-apply` (they load the RDS password; a plan without it
+  wants to clear the password). The AWS organization restricts instance types to an allowlist: arm64
+  Graviton, plus the GPU types g6.xlarge, g6.2xlarge and g5.2xlarge for bot chat.
+
+## Where things are built
+
+| Component | Built by | Pinned here |
+|---|---|---|
+| world server, bnetserver, bot-bridge images | blairham/ForeverCore (`eks` branch, `release.yml`) | `realms/*/versions.env`, `flavors/*/versions.env` |
+| website image | blairham/ForeverCoreLauncher (`web/Dockerfile`) | `WEB_TAG`, and the `k8s/web` remote ref (move together) |
+| desktop launcher | blairham/ForeverCoreLauncher (release-please) | `LAUNCHER_TAG` |
+| addons | Overseer, Passport, ForeverBinds, Sellswords, ForeverAddons | `website/sources.json` `"tag"` |
+
+## Commits and PRs
+
+The shared agreements in the parent `AGENTS.md` apply: work on a branch in a sibling worktree, squash-merge PRs, no
+AI-attribution trailers, signed commits. A PR that changes what runs says in its body what `make diff` showed.
+
+## Verifying a change
+
+`make diff` against the live cluster is the test. Before trusting an empty diff, prove it can fire: change one value
+(a tag, a line of news), see it in the diff, and put it back.

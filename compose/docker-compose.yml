@@ -1,0 +1,141 @@
+# The Forever realm as compose services, from the released images (versions.env) and the realm's settings (realm/).
+# Vendored from blairham/ForeverCore docker/docker-compose.yml (eks branch), with the build: sections removed: images
+# are built there, deployed from here. Run it through the Makefile, which passes versions.env, realm/realm.env and
+# your secrets as --env-file:  make compose-up  (local MySQL: COMPOSE_PROFILES=local-db).
+# The account sign-up website and the launcher live in blairham/ForeverCoreClient; its compose file joins the
+# "forever" network below.
+name: forever
+
+x-trinity-env: &trinity-env
+  TZ: ${TZ:-UTC}
+  DB_HOST: mysql
+  DB_PORT: 3306
+  DB_USER: ${DB_USER:-trinity}
+  DB_PASSWORD: ${DB_PASSWORD:?set DB_PASSWORD in .env}
+
+services:
+  mysql:
+    image: mysql:${MYSQL_TAG}
+    networks: [forever]
+    restart: unless-stopped
+    environment:
+      TZ: ${TZ:-UTC}
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?set MYSQL_ROOT_PASSWORD in .env}
+      DB_USER: ${DB_USER:-trinity}
+      DB_PASSWORD: ${DB_PASSWORD}
+    command:
+      - --max-allowed-packet=1G
+      - --skip-log-bin
+      - --innodb-buffer-pool-size=${MYSQL_BUFFER_POOL:-512M}
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_unicode_ci
+    volumes:
+      - mysql-data:/var/lib/mysql
+      - ../shared/mysql-init:/docker-entrypoint-initdb.d:ro
+    # MySQL is only reachable from the other containers. Uncomment for a local admin tool (never expose it publicly).
+    # ports:
+    #   - "127.0.0.1:3306:3306"
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -uroot -p\"$$MYSQL_ROOT_PASSWORD\" --silent"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 30s
+
+  worldserver:
+    image: ${SITE_REGISTRY}/${SERVER_IMAGE}:${WORLDSERVER_TAG}
+    command: ["worldserver"]
+    networks: [forever]
+    restart: unless-stopped
+    depends_on:
+      mysql:
+        condition: service_healthy
+    environment:
+      <<: *trinity-env
+      MMAP_PATHFINDING: ${MMAP_PATHFINDING:-1}
+      CLIENT_BUILD: ${CLIENT_BUILD:-}
+      PACKET_LOG: ${PACKET_LOG:-0}   # 1 = packet log (diagnostics, holds chat)
+      SOAP_ENABLED: "1"   # for the ForeverCoreClient website; port 7878 is never published
+      BOT_BRIDGE: ${BOT_BRIDGE:-1}         # 1 = bots talk and act through the bot-bridge service
+      BOT_SWEARING: ${BOT_SWEARING:-0}     # 1 = bots may swear (rude words only)
+    # interactive console: docker compose attach worldserver  (leave with Ctrl+P, Ctrl+Q)
+    stdin_open: true
+    tty: true
+    stop_grace_period: 2m
+    ports:
+      - "8085:8085"
+    volumes:
+      - ${DATA_DIR:-./data}:/opt/trinitycore/data:ro
+      - ../realms/${REALM:-forever}/overrides:/opt/trinitycore/overrides:ro
+      - logs:/opt/trinitycore/logs
+      - bridge:/opt/trinitycore/bridge
+
+  # Bot chat: reads worldserver's bridge folder and asks a model on an OpenAI-style service (default: Ollama on the
+  # Docker host, model "forevercore-bots", which the launcher's Bots tab sets up). Without a model, bots use fixed lines.
+  bot-bridge:
+    image: ${SITE_REGISTRY}/forever-bot-bridge:${BOT_BRIDGE_TAG}
+    networks: [forever]
+    restart: unless-stopped
+    command:
+      - /bridge
+      - --url
+      - ${BOT_BRIDGE_URL:-http://host.docker.internal:11434/v1}
+      - --model
+      - ${BOT_BRIDGE_MODEL:-forevercore-bots}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - bridge:/bridge
+
+  bnetserver:
+    image: ${SITE_REGISTRY}/${SERVER_IMAGE}:${BNETSERVER_TAG}
+    command: ["bnetserver"]
+    networks: [forever]
+    restart: unless-stopped
+    depends_on:
+      mysql:
+        condition: service_healthy
+      worldserver:
+        condition: service_started
+    environment:
+      <<: *trinity-env
+      PUBLIC_ADDRESS: ${PUBLIC_ADDRESS:-127.0.0.1}
+      REALM_LOCAL_ADDRESS: ${REALM_LOCAL_ADDRESS:-127.0.0.1}
+      REALM_LOCAL_SUBNET_MASK: ${REALM_LOCAL_SUBNET_MASK:-255.255.255.0}
+      REALM_NAME: ${REALM_NAME:-Forever}
+      CLIENT_BUILD: ${CLIENT_BUILD:-}   # Realm.AlsoAcceptBuilds, same list as worldserver
+    # bnetserver refuses to start if it cannot resolve the LoginREST hostname itself
+    extra_hosts:
+      - "trinity.actual.battle.net:${PUBLIC_ADDRESS:-127.0.0.1}"
+    ports:
+      - "1119:1119"
+      - "8081:8081"
+    volumes:
+      - ${CERTS_DIR:-./certs}:/opt/trinitycore/certs:ro
+      - ../realms/${REALM:-forever}/overrides:/opt/trinitycore/overrides:ro
+      - logs:/opt/trinitycore/logs
+
+  # Game data extraction from the client: docker compose run --rm extractor
+  extractor:
+    image: ${SITE_REGISTRY}/${SERVER_IMAGE}:${WORLDSERVER_TAG}
+    profiles: ["tools"]
+    entrypoint: ["/usr/local/bin/extract.sh"]
+    user: "${HOST_UID:-1000}:${HOST_GID:-1000}"
+    environment:
+      EXTRACT_MMAPS: ${EXTRACT_MMAPS:-1}
+      MMAPS_ONLY: ${MMAPS_ONLY:-0}
+      CASC_PRODUCT: ${CASC_PRODUCT:-wowf}
+    volumes:
+      - "${WOW_DIR:-/path/to/World of Warcraft}:/wow:ro"
+      - ${DATA_DIR:-./data}:/opt/trinitycore/data
+
+# Fixed name (not "<project>_forever") so the ForeverCoreClient website can join it as an external network and
+# reach mysql and worldserver. Nothing on it is published except the ports listed above.
+networks:
+  forever:
+    name: ${FOREVER_NETWORK:-forever}
+
+volumes:
+  mysql-data:
+  logs:
+  bridge:   # the bot bridge's exchange folder, plus each bot's persona and memories (minds/)

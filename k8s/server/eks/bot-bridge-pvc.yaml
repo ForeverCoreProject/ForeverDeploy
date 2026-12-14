@@ -1,0 +1,8 @@
+# The bot bridge's exchange folder and each bot's persona and memories (minds/), kept across restarts
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: bot-bridge
+spec:
+  accessModes: [ReadWriteOnce]
+  resources: { requests: { storage: 1Gi } }

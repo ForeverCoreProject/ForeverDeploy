@@ -1,0 +1,30 @@
+[
+  {
+    "id": "forever",
+    "name": "WoW Forever",
+    "flavor": "forever",
+    "enabled": true,
+    "realms": ["forever"],
+    "client": {
+      "products": ["wowf", "wow_classic_beta"],
+      "gameDirs": ["_forever_", "_classic_beta_"],
+      "exes": ["Wow.exe", "Wow-ARM64.exe", "WowB.exe"],
+      "portal": "trinity.actual.battle.net"
+    }
+  },
+  {
+    "id": "cata-classic",
+    "name": "Cataclysm Classic",
+    "flavor": "cata-classic",
+    "enabled": false,
+    "realms": ["classic"],
+    "client": {
+      "products": ["wow_classic"],
+      "gameDirs": ["_classic_"],
+      "exes": ["WowClassic.exe"],
+      "macApp": "World of Warcraft Classic.app",
+      "build": 60895,
+      "portal": "trinity.actual.battle.net"
+    }
+  }
+]

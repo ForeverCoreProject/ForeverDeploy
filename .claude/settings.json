@@ -1,0 +1,17 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(make diff:*)",
+      "Bash(make realm-diff:*)",
+      "Bash(make web-diff:*)",
+      "Bash(make versions:*)",
+      "Bash(make render:*)",
+      "Bash(make compose-config:*)",
+      "Bash(make kc-dry-run:*)",
+      "Bash(make tf-plan:*)",
+      "Bash(kubectl kustomize:*)",
+      "Bash(kubectl --context forever -n forever get:*)",
+      "Bash(kubectl --context forever -n forever diff:*)"
+    ]
+  }
+}

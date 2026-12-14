@@ -1,0 +1,54 @@
+# AWS EKS (docker/terraform): images from ECR, MySQL and the game data on gp3 EBS volumes, the game data synced from the
+# private S3 bucket by the game-data-sync Job, certificates from the forever-certs Secret, the game ports on one
+# internet-facing NLB with the two Elastic IPs, bot chat through the bot-bridge sidecar and an in-cluster Ollama (bot-chat).
+#
+# Before the first apply (k8s/README.md, "AWS EKS"):
+#   terraform -chdir=../../../terraform output -raw eks_params_env > params.env   # git-ignored
+#   the image tags below are the release in the cluster: release-please sets them (x-release-please-version) when it
+#   cuts vX.Y.Z, and release.yml deploys that tag (and the account in the registry comes from params.env's terraform)
+#   kubectl apply -k k8s/overlays/eks
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: forever
+resources:
+  - ../base
+  - game-data.yaml
+  - game-lb.yaml
+  - bot-bridge-pvc.yaml
+  - bot-chat.yaml
+images:
+  - name: forever-trinitycore
+    newName: ACCOUNT_ID.dkr.ecr.us-east-1.amazonaws.com/forever-trinitycore
+    newTag: v0.0.0 # x-release-please-version
+  - name: forever-bot-bridge
+    newName: ACCOUNT_ID.dkr.ecr.us-east-1.amazonaws.com/forever-bot-bridge
+    newTag: v0.0.0 # x-release-please-version
+patches:
+  - path: forever-env.yaml
+  - path: mysql.yaml
+  - path: worldserver.yaml
+  - path: worldserver-bot-bridge.yaml
+    target: { kind: Deployment, name: worldserver }
+  - path: bnetserver.yaml
+  - path: realm-keep-online.yaml
+# Account-specific values (the bucket, the Elastic IP allocations, the realm address) come from params.env, which
+# terraform writes; they are copied into the objects below and the params ConfigMap itself is never applied.
+configMapGenerator:
+  - name: eks-params
+    envs: [params.env]
+    options:
+      disableNameSuffixHash: true
+      annotations: { config.kubernetes.io/local-config: "true" }
+replacements:
+  - source: { kind: ConfigMap, name: eks-params, fieldPath: data.PUBLIC_ADDRESS }
+    targets:
+      - select: { kind: ConfigMap, name: forever-env }
+        fieldPaths: [data.PUBLIC_ADDRESS]
+  - source: { kind: ConfigMap, name: eks-params, fieldPath: data.GAME_EIP_ALLOCATIONS }
+    targets:
+      - select: { kind: Service, name: game }
+        fieldPaths: ["metadata.annotations.[service.beta.kubernetes.io/aws-load-balancer-eip-allocations]"]
+  - source: { kind: ConfigMap, name: eks-params, fieldPath: data.DATA_BUCKET }
+    targets:
+      - select: { kind: Job, name: game-data-sync }
+        fieldPaths: ["spec.template.spec.containers.[name=sync].env.[name=DATA_BUCKET].value"]

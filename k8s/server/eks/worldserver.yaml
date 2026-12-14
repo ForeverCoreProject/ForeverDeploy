@@ -1,0 +1,42 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: worldserver
+spec:
+  template:
+    metadata:
+      labels:
+        forever.game/public: "true"   # selected by the "game" LoadBalancer Service
+    spec:
+      # time to save players and bots on shutdown (compose: stop_grace_period 2m)
+      terminationGracePeriodSeconds: 120
+      # Prefer the node MySQL is not on: t4g burstable CPU goes further when the two heavy pods are apart
+      affinity:
+        podAntiAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 100
+              podAffinityTerm:
+                topologyKey: kubernetes.io/hostname
+                labelSelector: { matchLabels: { app: mysql } }
+      # No AWS credentials in this pod: the game-data-sync Job (its own service account) fills the volume, this only
+      # waits for the marker it writes once the sync succeeded.
+      initContainers:
+        - name: wait-for-data
+          image: forever-trinitycore:latest
+          command: ["sh", "-c", "until [ -f /opt/trinitycore/data/.forever-data-synced ]; do echo 'waiting for the game-data-sync Job'; sleep 10; done; echo \"game data synced $(cat /opt/trinitycore/data/.forever-data-synced)\""]
+          volumeMounts:
+            - { name: data, mountPath: /opt/trinitycore/data, readOnly: true }
+          resources:
+            requests: { cpu: 10m, memory: 16Mi }
+            limits: { memory: 64Mi }
+      containers:
+        - name: worldserver
+          ports:
+            - { containerPort: 8085, name: world }
+            - { containerPort: 7878, name: soap }
+          # ~3.8 GB with ~220 bots; CPU is not capped so the bots' bursts are not throttled
+          resources:
+            requests: { cpu: "1", memory: 4Gi }
+            limits: { memory: 5Gi }
+      volumes:
+        - { name: data, persistentVolumeClaim: { claimName: game-data } }
