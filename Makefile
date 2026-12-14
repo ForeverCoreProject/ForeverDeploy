@@ -147,7 +147,9 @@ compose-down: site-env
 KCOMPOSE  ?= go run github.com/blairham/kind-compose/cmd/kind-compose@v0.2.0
 KC_TARGET ?= eks
 KC_ENV     = $(ENV_FILES) --env-file build/env/params.env $(if $(filter local,$(KC_TARGET)),--env-file local/local.env)
-KC         = REALM=$(REALM) $(KCOMPOSE) -c build/kind-compose.yml -target $(KC_TARGET) $(KC_ENV)
+# the local target also runs the bots' model on this Mac's GPU (llama-gpu, docker-compose.eks.yml)
+KC_PROFILES = $(if $(filter local,$(KC_TARGET)),-profile local-gpu)
+KC         = REALM=$(REALM) $(KCOMPOSE) -c build/kind-compose.yml -target $(KC_TARGET) $(KC_ENV) $(KC_PROFILES)
 
 .PHONY: kc-render kc-up kc-down kc-ps local-up local-down local-delete local-cluster local-images local-objects \
         local-data local-db

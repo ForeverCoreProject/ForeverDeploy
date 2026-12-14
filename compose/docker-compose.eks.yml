@@ -14,7 +14,8 @@
 # - The game data is copied from the private S3 bucket by the game-data-sync one-shot, and worldserver starts once it
 #   has completed (compose's service_completed_successfully, in place of a polling init container).
 # - Bot chat goes to bot-chat, an in-cluster Ollama on the GPU node group (forever/workload=gpu, tainted
-#   nvidia.com/gpu), instead of the host's.
+#   nvidia.com/gpu), instead of the host's. On the local target it goes to llama-gpu on the same node group (this
+#   Mac's GPU through krunkit; see that service), with bot-chat as its model store.
 # - realm-keep-online keeps the realm listed (flag 0), every minute.
 # - Logs are not kept on a volume: they live in each container, as with an emptyDir.
 
@@ -117,7 +118,7 @@ services:
       OLLAMA_HOST: 0.0.0.0:11434
       OLLAMA_KEEP_ALIVE: "-1"           # keep the model loaded
       OLLAMA_MAX_LOADED_MODELS: "1"     # one model at a time
-      OLLAMA_NUM_PARALLEL: "4"
+      OLLAMA_NUM_PARALLEL: "${BOT_CHAT_PARALLEL:-4}"   # local/local.env: 1 (on CPU each slot is GBs of RAM)
       OLLAMA_CONTEXT_LENGTH: "4096"
       LLAMA_ARG_CACHE_RAM: "0"          # no prompt cache: useless with sliding-window attention, 8 GiB by default
     healthcheck:
@@ -135,9 +136,52 @@ services:
           memory: 4G
           devices:
             - { driver: nvidia, count: 1, capabilities: [gpu] }
-        limits: { memory: 12G }
+        limits: { memory: "${BOT_CHAT_MEMORY_LIMIT:-12G}" }
     volumes:
       - bot-chat-models:/root/.ollama
+
+  # Local target only (profile local-gpu, which make local-up enables): the bots' model on this Mac's GPU. kind-eks's
+  # gpu node group runs in the krunkit VM, which hands its containers the Apple GPU as Vulkan (/dev/dri, "Virtio-GPU
+  # Venus"); Ollama's arm64 build has no Vulkan backend, so llama.cpp serves the model instead, from RamaLama's image
+  # (its Mesa is the one krunkit needs). Ollama stays the model store: llama-gpu reads the model BOT_BRIDGE_MODEL
+  # names from bot-chat's volume, so the Bots tab still downloads models into bot-chat. Privileged: a pod reaches
+  # /dev/dri only through its device cgroup. Measured 2026-12-14 with gemma4:12b: 47 tokens/s, against 6.5 for
+  # Ollama on the same node's CPU. Keep the krunkit VM at 32 GB: at 60 GB every GPU model load failed.
+  llama-gpu:
+    profiles: [local-gpu]
+    image: quay.io/ramalama/ramalama:${RAMALAMA_TAG}
+    restart: unless-stopped
+    networks: [forever]
+    privileged: true
+    entrypoint: [/bin/sh, -c]
+    command:
+      - |
+        set -e
+        model="$$(python3 - "$$BOT_BRIDGE_MODEL" <<'PY'
+        import json, sys
+        name, _, tag = sys.argv[1].partition(":")
+        root = "/models/models"
+        with open(f"{root}/manifests/registry.ollama.ai/library/{name}/{tag or 'latest'}") as f:
+            layer = next(l for l in json.load(f)["layers"] if l["mediaType"] == "application/vnd.ollama.image.model")
+        print(f"{root}/blobs/" + layer["digest"].replace(":", "-"))
+        PY
+        )"
+        exec llama-server -m "$$model" -ngl 99 -c 4096 --parallel 1 --host 0.0.0.0 --port 8080 --jinja
+    environment:
+      BOT_BRIDGE_MODEL: ${BOT_BRIDGE_MODEL:-gemma4:12b}
+    healthcheck:
+      test: ["CMD", "curl", "-fs", "http://127.0.0.1:8080/health"]
+      interval: 10s
+    x-kind-compose:
+      tolerations:
+        - { key: nvidia.com/gpu, operator: Exists, effect: NoSchedule }
+    deploy:
+      placement:
+        constraints: [node.labels.forever/workload == gpu]
+      resources:
+        reservations: { cpus: "1", memory: 2G }
+    volumes:
+      - bot-chat-models:/models:ro
 
   # Keeps the realm listed: bnetserver marks it offline when the world server misses a heartbeat.
   realm-keep-online:
