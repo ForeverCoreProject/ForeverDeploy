@@ -1,4 +1,4 @@
-# The website (SITE_WEBSITE_URL in site.env, the "web" Ingress): ForeverCoreLauncher's
+# The website (SITE_WEBSITE_URL in site.env, the "web" Ingress): ForeverLauncher's
 # k8s/ at a pinned commit, with the image tag from versions.env, the website's settings from website/web.env, and the
 # launcher's addon list from website/sources.json.
 #   make web-diff && make web-apply
@@ -7,7 +7,7 @@ kind: Kustomization
 namespace: forever
 resources:
   # the website's manifests, pinned: move this ref together with WEB_TAG in versions.env
-  - https://github.com/blairham/ForeverCoreLauncher//k8s?ref=e1322fe30291d77df8f299ddc20596e1d5bf7984
+  - https://github.com/blairham/ForeverLauncher//k8s?ref=e1322fe30291d77df8f299ddc20596e1d5bf7984
 images:
   - name: forever-web
     newName: SITE_REGISTRY/forever-web
@@ -30,7 +30,7 @@ configMapGenerator:
     options: { disableNameSuffixHash: true }
   - name: web-addons
     files: [sources.json=../../website/sources.json]
-  # the launcher's game picker: the games this server offers (/api/games, ForeverCoreLauncher #29)
+  # the launcher's game picker: the games this server offers (/api/games, ForeverLauncher #29)
   - name: web-games
     files: [games.json=../../website/games.json]
 patches:
@@ -42,7 +42,7 @@ patches:
       - op: add
         path: /spec/template/spec/containers/0/env/-
         value: { name: LAUNCHER_REPO, value: from-web-env }
-      # the launcher release offered and updated to (ForeverCoreLauncher #24)
+      # the launcher release offered and updated to (ForeverLauncher #24)
       - op: add
         path: /spec/template/spec/containers/0/env/-
         value: { name: LAUNCHER_TAG, value: from-versions-env }

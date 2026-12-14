@@ -1,5 +1,5 @@
 # Forever deploy: every flavor, realm, website and launcher version, from this repo.
-# Nothing here builds images (ForeverCore and ForeverCoreLauncher do); everything here deploys them.
+# Nothing here builds images (ForeverCore and ForeverLauncher do); everything here deploys them.
 #
 #   make diff            what an apply would change, every realm and the website (read-only)
 #   make apply           diff, confirm, apply every realm and the website

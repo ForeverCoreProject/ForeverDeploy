@@ -3,7 +3,7 @@
 #
 # One Service for two Deployments: it selects both pods (label forever.game/public) and targets the ports by NAME, so
 # each port's endpoints are only the pods that declare that port name: 1119/8081 -> bnetserver, 8085 -> worldserver,
-# 80 -> the website's pod (ForeverCoreLauncher k8s/web.yaml), for the game's Breaking News: the launcher points the
+# 80 -> the website's pod (ForeverLauncher k8s/web.yaml), for the game's Breaking News: the launcher points the
 # client's download at http://<this address>/service/... in memory (plain HTTP: it refuses the server's certificate).
 #
 # IP targets (pods directly, no NodePort hop) with the client's own address preserved: bnetserver picks the realm

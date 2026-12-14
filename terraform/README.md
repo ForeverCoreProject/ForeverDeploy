@@ -1,7 +1,7 @@
 # AWS EKS for the ForeverCore server and website
 
 Terraform for a small EKS cluster in your own AWS account that runs the server (`../k8s/overlays/eks`) and the
-sign-up website (ForeverCoreLauncher `k8s/`). Minimal on purpose: one cluster, two nodes, no service mesh,
+sign-up website (ForeverLauncher `k8s/`). Minimal on purpose: one cluster, two nodes, no service mesh,
 no ExternalDNS. MySQL runs in the cluster on EBS by default, or on RDS with `enable_rds` (`rds.tf`), which keeps the
 accounts and characters outside the cluster with point-in-time restore.
 
@@ -11,7 +11,7 @@ accounts and characters outside the cluster with point-in-time restore.
 | `ecr.tf` | ECR repositories `forever-trinitycore`, `forever-bot-bridge`, `forever-web`: scan on push, keep the last 15 tagged images, untagged ones 7 days |
 | `data.tf` | Private S3 bucket for the game data (public access blocked, SSE-S3, TLS only) and the read-only role that only the `forever/game-data-sync` service account gets (Pod Identity) |
 | `dns.tf` | Two Elastic IPs for the game NLB; with `domain` + `hosted_zone_id`: `game.<domain>` → the EIPs, an ACM certificate for `<domain>` and `www.<domain>`, and (with `website_alb_ready`) `<domain>`/`www` → the website's ALB |
-| `github.tf` | The GitHub Actions OIDC provider and a role that can only push to the three ECR repositories, from a branch of blairham/ForeverCore or blairham/ForeverCoreLauncher |
+| `github.tf` | The GitHub Actions OIDC provider and a role that can only push to the three ECR repositories, from a branch of blairham/ForeverCore or blairham/ForeverLauncher |
 | `backup.tf` | Data Lifecycle Manager: a daily snapshot of the in-cluster MySQL volume, 7 kept |
 | `rds.tf` | With `enable_rds`: MySQL 8.4 on RDS in the private subnets, reachable on 3306 from the nodes only; gp3 with storage autoscaling, automated backups (`db_backup_retention_days`, point-in-time restore), deletion protection and a final snapshot. The master password comes only from `TF_VAR_db_master_password` |
 | `downloads.tf` | With `enable_launcher_downloads`: a private S3 bucket for the launcher builds, served over HTTPS by CloudFront (origin access control) at `https://<launcher_downloads_domain>/launchers/<file>`, no public bucket or domain needed |
@@ -63,11 +63,11 @@ Then, in order (details in `../k8s/README.md`, "AWS EKS"):
 2. create the namespace, `forever-secrets` (passwords), `forever-certs` (server cert/key + CA cert) and the
    `mysql-init` / `overrides` ConfigMaps;
 3. set the GitHub repository variables `AWS_ECR_PUSH_ROLE_ARN` = `github_actions_role_arn` and `AWS_ACCOUNT_ID` =
-   `aws_account_id` in both repositories, and run the Images (ForeverCore) and Website image (ForeverCoreLauncher)
+   `aws_account_id` in both repositories, and run the Images (ForeverCore) and Website image (ForeverLauncher)
    workflows;
 4. `terraform output -raw eks_params_env > ../k8s/overlays/eks/params.env`, set the image registry and tag in the
    overlay, `kubectl --context forever apply -k ../k8s/overlays/eks`;
-5. the website (ForeverCoreLauncher `k8s/README.md`), then `website_alb_ready = true` and `terraform apply` again for
+5. the website (ForeverLauncher `k8s/README.md`), then `website_alb_ready = true` and `terraform apply` again for
    its DNS records;
 6. build the launcher with `FOREVER_SERVER_ADDRESS` = `terraform output -raw game_address`.
 
