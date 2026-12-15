@@ -210,7 +210,16 @@ make local-down     # the services; the cluster, databases and data stay
 make local-delete   # everything
 ```
 
-The game client connects to `127.0.0.1` (1119, 8081, 8085). `local-up` only reads from AWS: the images from ECR, the
+The game client connects to `127.0.0.1` (1119, 8081, 8085). `local-up` also starts the website on
+`http://localhost:8088` (sign-up, and the launcher's Server and Bots tabs) and pulls the bots' model.
+
+To play on it with the launcher (1.10.0 or later): Settings > Server (advanced) > **Add realm**, server address
+`127.0.0.1`, website `http://localhost:8088`, then pick the realm in the game version list. Its login API port is
+8081; if another program on your machine holds 8081, use **18081**, which `local-up` publishes too (kind-eks cannot
+see a port another program holds: blairham/kind-eks#11). The local realm's account database is its own: sign up on
+the local website.
+
+`local-up` only reads from AWS: the images from ECR, the
 game data from the bucket and `forever-certs` from the live cluster. Every step re-runs safely. kind-eks pulls its own
 image (`ghcr.io/blairham/kind-eks`, at the installed version) the first time it needs it, and adds the
 `kind-forever` context to your kubeconfig without changing your current one. To run a kind-eks checkout instead, pass

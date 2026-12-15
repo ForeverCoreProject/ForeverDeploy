@@ -152,7 +152,7 @@ KC_PROFILES = $(if $(filter local,$(KC_TARGET)),-profile local-gpu)
 KC         = REALM=$(REALM) $(KCOMPOSE) -c build/kind-compose.yml -target $(KC_TARGET) $(KC_ENV) $(KC_PROFILES)
 
 .PHONY: kc-render kc-up kc-down kc-ps local-up local-down local-delete local-cluster local-images local-objects \
-        local-data local-db local-web local-model kind-eks-version
+        local-data local-db local-web local-login local-model kind-eks-version
 
 # build/kind-compose.yml and build/env/: the targets and env files with your site's values filled in
 kc-render: site-env
@@ -174,7 +174,8 @@ kc-ps: kc-render
 
 # --- local: the forever EKS cluster's shape on this machine (local/kind-eks.yml, built by kind-eks) ------------------
 #   make local-up        cluster, images, objects, game data, databases, the realm through kind-compose, then the
-#                        website on 127.0.0.1:8088 and the bots' model (local-web, local-model)
+#                        website on 127.0.0.1:8088, the login API also on 127.0.0.1:18081, and the bots' model
+#                        (local-web, local-login, local-model)
 #   make local-down      the realm's services (the cluster, its databases and data stay)
 #   make local-delete    the whole cluster (and its kind-forever context)
 # kind-eks itself: brew install blairham/tap/kind-eks (or KIND_EKS=<path> for a checkout's build), 0.1.0 or later for
@@ -192,6 +193,9 @@ LOCAL_OBJECTS  := select((.kind == "PersistentVolumeClaim") or (.kind == "Servic
 LOCAL_WEB_IMAGE = $(RENDER) k8s/web | yq 'select(.kind == "Deployment") | .spec.template.spec.containers[0].image'
 LOCAL_WEB_PORT ?= 8088
 LOCAL_WEB_NAME ?= Forever (local)
+# A second port for the bnetserver's login API (the launcher's login): the game Service publishes it on 8081, which
+# another tool on this machine may already hold (kind-eks cannot tell: blairham/kind-eks#11)
+LOCAL_LOGIN_PORT ?= 18081
 LOCAL_ENV_JSON  = grep -E '^[A-Z_]+=' local/local.env | jq -R 'capture("^(?<k>[A-Z_]+)=(?<v>.*)$$") | {(.k): .v}' | jq -s add
 
 build/kind-eks.yml: local/kind-eks.yml build/site.sed
@@ -199,7 +203,7 @@ build/kind-eks.yml: local/kind-eks.yml build/site.sed
 
 local-up: local-cluster local-images local-objects local-data local-db
 	$(MAKE) --no-print-directory kc-up KC_TARGET=local
-	$(MAKE) --no-print-directory local-web local-model
+	$(MAKE) --no-print-directory local-web local-login local-model
 
 local-down:
 	$(MAKE) --no-print-directory kc-down KC_TARGET=local
@@ -210,8 +214,8 @@ local-delete: build/kind-eks.yml
 # The website, as on EKS (k8s/web: ForeverLauncher's manifests at WEB_TAG) without the ALB Ingress, published on
 # 127.0.0.1:$(LOCAL_WEB_PORT) through the load balancer stand-in. Its forever-env is the realm's own (k8s/realms/<realm>
 # renders it from flavor.env and realm.env) with local/local.env's values over it, the same values kind-compose gives
-# the servers; its SOAP password comes from secrets.env. Its admin API manages kind-compose's StatefulSets only from a
-# website release that includes ForeverLauncher #37; before that the Server tab shows the components as unknown.
+# the servers; its SOAP password comes from secrets.env. Its admin API (the launcher's Server and Bots tabs) manages
+# kind-compose's StatefulSets from website v1.10.0 (ForeverLauncher #37) on.
 local-web: build/site.sed
 	@$(RENDER) k8s/realms/$(REALM) | yq -o=json 'select(.kind == "ConfigMap" and .metadata.name == "forever-env")' | \
 	  jq --argjson local "$$($(LOCAL_ENV_JSON))" '.data += $$local' | $(LOCAL_KUBECTL) apply -f - >/dev/null
@@ -226,6 +230,16 @@ local-web: build/site.sed
 	  '  ports: [{ name: http, port: $(LOCAL_WEB_PORT), targetPort: 8000 }]' | $(LOCAL_KUBECTL) apply -f - >/dev/null
 	@$(LOCAL_KUBECTL) rollout status deploy/web --timeout=300s
 	@echo "website on http://localhost:$(LOCAL_WEB_PORT)"
+
+# The bnetserver's login API also on 127.0.0.1:$(LOCAL_LOGIN_PORT), for a machine where another tool holds 8081: a
+# second load balancer Service to the same pods, as kind-eks publishes each Service's port on this machine. The
+# launcher's local realm sets its login API port to it (README, "kind-compose").
+local-login:
+	@printf '%s\n' 'apiVersion: v1' 'kind: Service' 'metadata: { name: login-local }' 'spec:' \
+	  '  type: LoadBalancer' '  loadBalancerClass: service.k8s.aws/nlb' \
+	  '  selector: { kind-compose/project: forever, kind-compose/service: bnetserver }' \
+	  '  ports: [{ name: rest, port: $(LOCAL_LOGIN_PORT), targetPort: 8081 }]' | $(LOCAL_KUBECTL) apply -f - >/dev/null
+	@echo "login API on https://127.0.0.1:$(LOCAL_LOGIN_PORT) (and 8081)"
 
 # The bots' model: pulled into bot-chat's store (a new cluster has none, and llama-gpu cannot start without it), then
 # llama-gpu restarted to load it. BOT_BRIDGE_MODEL from local/local.env when it sets one, else the realm's.
