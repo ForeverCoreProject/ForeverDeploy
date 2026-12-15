@@ -1,0 +1,40 @@
+# The auth database for realms that run outside this cluster (a local test realm from make local-up). RDS is private
+# (terraform/rds.tf: VPC only, reachable from the EKS nodes), so such a realm reaches it through this TCP forwarder:
+# make local-up runs `kubectl port-forward deploy/login-db-tunnel` with your own cluster credentials, and the local
+# worldserver's AUTH_DB_HOST points at that port. No Service and no load balancer: nothing outside the cluster can
+# reach it without a kubectl port-forward, which needs access to this namespace. Restarting it touches no realm.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: login-db-tunnel
+  labels: { app: login-db-tunnel }
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app: login-db-tunnel }
+  template:
+    metadata:
+      labels: { app: login-db-tunnel }
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65534
+        runAsGroup: 65534
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: socat
+          image: alpine/socat:1.8.0.3
+          args: ["-d", "TCP-LISTEN:3306,fork,reuseaddr", "TCP:SITE_DB_HOST:3306"]
+          ports:
+            - { name: mysql, containerPort: 3306 }
+          readinessProbe:
+            tcpSocket: { port: mysql }
+            periodSeconds: 10
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: [ALL] }
+          resources:
+            requests: { cpu: 10m, memory: 16Mi }
+            limits: { memory: 64Mi }
