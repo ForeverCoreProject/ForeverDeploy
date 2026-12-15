@@ -178,15 +178,16 @@ and the characters stay with their realm. The live website is the only one: sign
 addons and news serve every realm.
 
 - **A realm in this cluster** uses the auth database directly (`DB_HOST`).
-- **A realm elsewhere** (the local test realm of `make local-up`) points only its auth database at the login
+- **A realm elsewhere** (the test realm of `make local-up LOCAL_LOGIN=live`) points only its auth database at the login
   (`AUTH_DB_HOST`, ForeverCore's entrypoint, "Central login") and keeps its characters, world, hotfixes and bots in its
   own database. RDS is private, so it comes in through `login-db-tunnel` (`k8s/login`, `make login-apply`) with a
   `kubectl port-forward` on your own cluster credentials: nothing is exposed outside the cluster. Such a realm applies
   no auth updates (a test build never migrates the live accounts) and runs no bnetserver of its own.
 - **A test realm** sets `REALM_SECURITY` (local/local.env: 3, administrators): the login leaves it out of every other
-  account's realm list. Its realm list entry points at its own address (127.0.0.1 for the local realm), so only the
+  account's realm list. The login reads only an account's level for **all** realms (`account_access.RealmID` -1), so an
+  administrator of one realm alone does not see it. Its realm list entry points at its own address (127.0.0.1 for the local realm), so only the
   machine that runs it can play on it.
-- **Realm ids are unique across the login.** The local realm is 74 (`local/local.env`; `make local-up` refuses an id a
+- **Realm ids are unique across the login.** The test realm is 74 (`local/local.env`; `make local-up` refuses an id a
   realm under `realms/` uses). Avoid 71–73, which an auth update deletes.
 - Bots on a second realm reuse the bot accounts the first realm created (ForeverCore adopts them), with their
   characters on that realm.
@@ -224,7 +225,8 @@ client build and game data, and its own login server (3.3.5 uses `authserver`, n
   three Service `clusterIP` conflicts (worldserver, bnetserver, bot-chat), which are the cut-over from the kustomize
   objects. That cut-over is not decided, so `kc-up` and `kc-down` refuse this target; the plan and what was found
   so far are in `docs/kind-compose-cutover.md`.
-- **local**, a test realm of the live central login ("Central login" above) in the same cluster's shape on this machine: `local/kind-eks.yml` describes it for
+- **local**, in the same cluster's shape on this machine, with its own login and two realms or as a test realm of the
+  live login ("Two ways to run it" below): `local/kind-eks.yml` describes it for
   [kind-eks](https://github.com/blairham/kind-eks) — the node groups, `gp3`, the NLB class, the RDS endpoint, the data bucket,
   the ECR registry and game-data-sync's Pod Identity association, each served by a local stand-in, with your site's values filled in from
   `site.env`. What differs is in `local/local.env`: `PUBLIC_ADDRESS`, the realm's own id and name on the login, and its
@@ -232,19 +234,28 @@ client build and game data, and its own login server (3.3.5 uses `authserver`, n
 
 ```sh
 brew install blairham/tap/kind-eks   # once (0.1.0 or later: brew upgrade kind-eks)
-make login-apply    # once: login-db-tunnel in the live cluster (restarts no realm)
-make local-up       # cluster, ECR images, external objects, game data, databases, login tunnel, then kind-compose up
+make local-up       # cluster, ECR images, external objects, game data, databases, then kind-compose up
 make kc-ps KC_TARGET=local
-make local-down     # the services and the login tunnel; the cluster, databases and data stay
+make local-down     # the services (and the login tunnel); the cluster, databases and data stay
 make local-delete   # everything
 ```
 
-Play on it as on the live realm: the launcher and the game log in to the live login, and an administrator account
-sees **Forever Test** in the realm list, whose world server is `127.0.0.1:8085`. The local realm writes to the live
-auth database only what any realm does (its own realm list row, its online state, its characters' counts, and bot
-accounts its bots need). `local-up` otherwise only reads from AWS: the images from ECR, the game data from the bucket
-and `forever-certs` from the live cluster. The login tunnel is a `kubectl port-forward` on your AWS credentials: when they
-expire the local realm loses its accounts until `make local-up` runs again. Every step re-runs safely. kind-eks pulls its own
+Two ways to run it:
+
+- **`LOCAL_LOGIN=own`** (the default): one login and two realms, all on this machine, to try a change to the login or
+  the realms before live. Realm 70 **Forever** has the bnetserver and the auth database, as live; realm 74 **Forever
+  Test** (`127.0.0.1:8095`) keeps its databases on a second RDS stand-in and joins that login exactly as it joins the
+  live one. Accounts are this login's own: sign up on the local website (`http://127.0.0.1:8088`), and play with a
+  launcher built for `127.0.0.1` (ForeverLauncher's `FOREVER_SERVER_ADDRESS`, `FOREVER_WEBSITE` and `FOREVER_PROFILE`).
+- **`LOCAL_LOGIN=live`**: the test realm alone, on the live login. Needs `make login-apply` once (`login-db-tunnel` in
+  the live cluster; restarts no realm). Play with the ordinary launcher: an administrator account sees **Forever
+  Test** in the realm list. The realm writes to the live auth database only what any realm does (its own realm list
+  row and online state, its characters' counts, and the bot accounts its bots need). The tunnel is a `kubectl
+  port-forward` on your AWS credentials: when they expire the realm loses its accounts until `make local-up` runs again.
+
+`LOCAL_SERVER_TAG=<tag>` and `LOCAL_WEB_TAG=<tag>` run another server or website image from docker (a branch's build),
+and `LOCAL_MODEL=0` leaves out the bots' model. `local-up` only reads from AWS: the images from ECR, the game data
+from the bucket and `forever-certs` from the live cluster. Every step re-runs safely. kind-eks pulls its own
 image (`ghcr.io/blairham/kind-eks`, at the installed version) the first time it needs it, and adds the
 `kind-forever` context to your kubeconfig without changing your current one. To run a kind-eks checkout instead, pass
 `KIND_EKS=<path to its build/kind-eks>` and build its image there first (`make image`).

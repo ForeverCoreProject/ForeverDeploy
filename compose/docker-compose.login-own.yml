@@ -1,0 +1,77 @@
+# The local target with LOCAL_LOGIN=own (README, "Central login"), layered over docker-compose.yml and
+# docker-compose.eks.yml: one login and two realms, all on this machine, to try the central login before live.
+#   worldserver + bnetserver   realm 70 "Forever", as live: the login and the auth database are its own
+#   worldserver-test           the test realm (local/local.env), joining that login as it would join the live one: its own
+#                              databases are on another server (TEST_DB_HOST), only AUTH_DB_HOST is the login's
+services:
+  worldserver:
+    environment:
+      REALM_ID: "70"
+      REALM_NAME: Forever
+    # listening = the auth updates are applied and the realm list is there for the test realm to register in. The first
+    # start imports every database, hence the long start period.
+    healthcheck: &listening
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/$${WORLD_PORT:-8085}"]
+      interval: 10s
+      timeout: 5s
+      retries: 180
+
+  bnetserver:
+    depends_on: !override
+      worldserver:
+        condition: service_healthy
+    environment:
+      REALM_ID: "70"
+      REALM_NAME: Forever
+
+  realm-keep-online:
+    environment:
+      REALM_ID: "70"
+
+  worldserver-test:
+    image: ${SITE_REGISTRY}/${SERVER_IMAGE}:${WORLDSERVER_TAG}
+    command: ["worldserver"]
+    networks: [forever]
+    restart: unless-stopped
+    depends_on:
+      worldserver:
+        condition: service_healthy
+    environment:
+      TZ: ${TZ:-UTC}
+      DB_HOST: ${TEST_DB_HOST:?set TEST_DB_HOST in local/login-own.env}
+      DB_PORT: 3306
+      DB_USER: ${DB_USER:-trinity}
+      DB_PASSWORD: ${DB_PASSWORD}
+      AUTH_DB_HOST: ${DB_HOST}
+      AUTH_DB_PORT: ${AUTH_DB_PORT:-3306}
+      REALM_ID: ${REALM_ID:?set REALM_ID in local/local.env}
+      REALM_NAME: ${REALM_NAME:?set REALM_NAME in local/local.env}
+      REALM_TYPE: ${REALM_TYPE:-pve}
+      REALM_SECURITY: ${REALM_SECURITY:-}
+      WORLD_PORT: "8095"
+      PUBLIC_ADDRESS: ${PUBLIC_ADDRESS}
+      MMAP_PATHFINDING: ${MMAP_PATHFINDING:-1}
+      CLIENT_BUILD: ${CLIENT_BUILD:-}
+      SOAP_ENABLED: "1"
+      BOT_BRIDGE: "0"   # its bots use their fixed lines: the model serves the first realm's
+    healthcheck: *listening
+    stdin_open: true
+    tty: true
+    stop_grace_period: 2m
+    ports:
+      - "8095:8095"
+    volumes:
+      - game-data:/opt/trinitycore/data:ro
+    configs:
+      - source: test-overrides
+        target: /opt/trinitycore/overrides/worldserver.conf
+    deploy:
+      resources:
+        reservations: { cpus: "0.5", memory: 4G }
+        limits: { memory: 10G }
+
+configs:
+  # a few bots, enough to see them share the login's bot accounts
+  test-overrides:
+    content: |
+      Playerbot.World.MaxBots = 20

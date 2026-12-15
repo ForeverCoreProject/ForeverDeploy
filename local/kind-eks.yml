@@ -32,6 +32,15 @@ rds:
     parameters:
       log_bin_trust_function_creators: "1"
       max_allowed_packet: "268435456"
+  # The test realm's own database server with LOCAL_LOGIN=own (local/login-own.env TEST_DB_HOST); not on AWS
+  - endpoint: forever-test.rds.local
+    engine: mysql
+    version: "8.4"
+    masterUsername: admin
+    masterPassword: ${RDS_ADMIN_PASSWORD}
+    parameters:
+      log_bin_trust_function_creators: "1"
+      max_allowed_packet: "268435456"
 
 # terraform/data.tf: the private game data bucket, same name (seeded by make local-data from the real one, read-only)
 s3:
