@@ -7,7 +7,7 @@ kind: Kustomization
 namespace: forever
 resources:
   # the website's manifests, pinned: move this ref together with WEB_TAG in versions.env
-  - https://github.com/blairham/ForeverLauncher//k8s?ref=v1.9.0
+  - https://github.com/blairham/ForeverLauncher//k8s?ref=v1.10.0
 images:
   - name: forever-web
     newName: SITE_REGISTRY/forever-web
