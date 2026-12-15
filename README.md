@@ -259,6 +259,9 @@ Two ways to run it:
   row and online state, its characters' counts, and the bot accounts its bots need). The tunnel is a `kubectl
   port-forward` on your AWS credentials: when they expire the realm loses its accounts until `make local-up` runs again.
 
+With `LOCAL_LOGIN=own` the login API is on 127.0.0.1:8081 and also on `LOCAL_LOGIN_PORT` (18081), for a machine where
+another tool holds 8081 (kind-eks cannot tell, blairham/kind-eks#11).
+
 `LOCAL_SERVER_TAG=<tag>` and `LOCAL_WEB_TAG=<tag>` run another server or website image from docker (a branch's build),
 and `LOCAL_MODEL=0` leaves out the bots' model. `local-up` only reads from AWS: the images from ECR, the game data
 from the bucket and `forever-certs` from the live cluster. Every step re-runs safely. kind-eks pulls its own

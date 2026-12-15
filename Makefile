@@ -177,7 +177,7 @@ KC_COMPOSE  = ../compose/docker-compose.yml, ../compose/docker-compose.eks.yml$(
 comma      := ,
 KC         = REALM=$(REALM) $(KCOMPOSE) -c build/kind-compose.yml -target $(KC_TARGET) $(KC_ENV) $(KC_PROFILES)
 
-.PHONY: kc-render kc-up kc-down kc-ps local-up local-down local-delete local-cluster local-images local-objects \
+.PHONY: kc-render kc-up kc-down kc-ps local-up local-login local-down local-delete local-cluster local-images local-objects \
         local-data local-db local-web local-login-db local-login-db-stop local-realm-id local-model kind-eks-version
 
 # build/kind-compose.yml and build/env/: the targets and env files with your site's values filled in
@@ -226,6 +226,9 @@ LOCAL_WEB_RENDER = $(RENDER) k8s/web $(if $(LOCAL_WEB_TAG),| sed -E 's\#(/foreve
 LOCAL_WEB_IMAGE = $(LOCAL_WEB_RENDER) | yq 'select(.kind == "Deployment") | .spec.template.spec.containers[0].image'
 LOCAL_WEB_PORT ?= 8088
 LOCAL_WEB_NAME ?= Forever (local)
+# LOCAL_LOGIN=own: a second port for the bnetserver's login API (the launcher's login). The game Service publishes it on
+# 8081, which another tool on this machine may already hold (kind-eks cannot tell: blairham/kind-eks#11). From #20.
+LOCAL_LOGIN_PORT ?= 18081
 LOCAL_ENV_JSON  = grep -E '^[A-Z_]+=' local/local.env | grep -v '^REALM_' | jq -R 'capture("^(?<k>[A-Z_]+)=(?<v>.*)$$") | {(.k): .v}' | jq -s add
 # The live login's database from this machine: a kubectl port-forward (your own cluster credentials) to the live
 # login-db-tunnel (k8s/login) on 127.0.0.1:$(LOCAL_LOGIN_DB_PORT), kept up by a loop while the realm runs, and the login-db
@@ -240,7 +243,7 @@ build/kind-eks.yml: local/kind-eks.yml build/site.sed
 
 local-up: local-realm-id local-cluster local-images local-objects local-data local-db $(if $(filter live,$(LOCAL_LOGIN)),local-login-db)
 	$(MAKE) --no-print-directory kc-up KC_TARGET=local
-	$(if $(filter own,$(LOCAL_LOGIN)),$(MAKE) --no-print-directory local-web)
+	$(if $(filter own,$(LOCAL_LOGIN)),$(MAKE) --no-print-directory local-web local-login)
 	$(if $(filter 1,$(LOCAL_MODEL)),$(MAKE) --no-print-directory local-model)
 
 local-down:
@@ -304,6 +307,16 @@ local-web: build/site.sed
 
 # The bots' model: pulled into bot-chat's store (a new cluster has none, and llama-gpu cannot start without it), then
 # llama-gpu restarted to load it. BOT_BRIDGE_MODEL from local/local.env when it sets one, else the realm's.
+# The bnetserver's login API also on 127.0.0.1:$(LOCAL_LOGIN_PORT), for a machine where another tool holds 8081: a
+# second load balancer Service to the same pods, as kind-eks publishes each Service's port on this machine. A launcher
+# test build points its login API port at it when 8081 is taken.
+local-login:
+	@printf '%s\n' 'apiVersion: v1' 'kind: Service' 'metadata: { name: login-local }' 'spec:' \
+	  '  type: LoadBalancer' '  loadBalancerClass: service.k8s.aws/nlb' \
+	  '  selector: { kind-compose/project: forever, kind-compose/service: bnetserver }' \
+	  '  ports: [{ name: rest, port: $(LOCAL_LOGIN_PORT), targetPort: 8081 }]' | $(LOCAL_KUBECTL) apply -f - >/dev/null
+	@echo "login API on https://127.0.0.1:$(LOCAL_LOGIN_PORT) (and 8081)"
+
 local-model:
 	@model=$$(sed -n 's/^BOT_BRIDGE_MODEL=//p' local/local.env realms/$(REALM)/realm.env | head -1); \
 	  [ -n "$$model" ] || { echo "no BOT_BRIDGE_MODEL in local/local.env or realms/$(REALM)/realm.env" >&2; exit 1; }; \
