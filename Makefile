@@ -152,7 +152,7 @@ KC_PROFILES = $(if $(filter local,$(KC_TARGET)),-profile local-gpu)
 KC         = REALM=$(REALM) $(KCOMPOSE) -c build/kind-compose.yml -target $(KC_TARGET) $(KC_ENV) $(KC_PROFILES)
 
 .PHONY: kc-render kc-up kc-down kc-ps local-up local-down local-delete local-cluster local-images local-objects \
-        local-data local-db
+        local-data local-db local-web local-model
 
 # build/kind-compose.yml and build/env/: the targets and env files with your site's values filled in
 kc-render: site-env
@@ -173,7 +173,8 @@ kc-ps: kc-render
 	$(KC) ps
 
 # --- local: the forever EKS cluster's shape on this machine (local/kind-eks.yml, built by kind-eks) ------------------
-#   make local-up        cluster, images, objects, game data, databases, then the realm through kind-compose
+#   make local-up        cluster, images, objects, game data, databases, the realm through kind-compose, then the
+#                        website on 127.0.0.1:8088 and the bots' model (local-web, local-model)
 #   make local-down      the realm's services (the cluster, its databases and data stay)
 #   make local-delete    the whole cluster (and its kind-forever context)
 # kind-eks itself: brew install blairham/tap/kind-eks (or KIND_EKS=<path> for a checkout's build)
@@ -185,12 +186,19 @@ LOCAL_COMPOSE   = docker compose --project-directory compose $(ENV_FILES) --env-
 # The objects the compose files name as external: on EKS the kustomize overlay made them; here the same ones
 LOCAL_OBJECTS  := select((.kind == "PersistentVolumeClaim") or (.kind == "ServiceAccount") or \
                   (.kind == "ConfigMap" and .metadata.name == "overrides"))
+# The website on this machine: its image (from k8s/web, WEB_TAG), its port on 127.0.0.1, the name it shows, and
+# local/local.env as a JSON object (its values go over the realm's forever-env)
+LOCAL_WEB_IMAGE = $(RENDER) k8s/web | yq 'select(.kind == "Deployment") | .spec.template.spec.containers[0].image'
+LOCAL_WEB_PORT ?= 8088
+LOCAL_WEB_NAME ?= Forever (local)
+LOCAL_ENV_JSON  = grep -E '^[A-Z_]+=' local/local.env | jq -R 'capture("^(?<k>[A-Z_]+)=(?<v>.*)$$") | {(.k): .v}' | jq -s add
 
 build/kind-eks.yml: local/kind-eks.yml build/site.sed
 	@$(SUBST) local/kind-eks.yml | $(NO_TOKENS) > $@
 
 local-up: local-cluster local-images local-objects local-data local-db
 	$(MAKE) --no-print-directory kc-up KC_TARGET=local
+	$(MAKE) --no-print-directory local-web local-model
 
 local-down:
 	$(MAKE) --no-print-directory kc-down KC_TARGET=local
@@ -198,15 +206,45 @@ local-down:
 local-delete: build/kind-eks.yml
 	$(KE) delete
 
+# The website, as on EKS (k8s/web: ForeverLauncher's manifests at WEB_TAG) without the ALB Ingress, published on
+# 127.0.0.1:$(LOCAL_WEB_PORT) through the load balancer stand-in. Its forever-env is the realm's own (k8s/realms/<realm>
+# renders it from flavor.env and realm.env) with local/local.env's values over it, the same values kind-compose gives
+# the servers; its SOAP password comes from secrets.env. Its admin API manages kind-compose's StatefulSets only from a
+# website release that includes ForeverLauncher #37; before that the Server tab shows the components as unknown.
+local-web: build/site.sed
+	@$(RENDER) k8s/realms/$(REALM) | yq -o=json 'select(.kind == "ConfigMap" and .metadata.name == "forever-env")' | \
+	  jq --argjson local "$$($(LOCAL_ENV_JSON))" '.data += $$local' | $(LOCAL_KUBECTL) apply -f - >/dev/null
+	@set -a; . $(SECRETS); set +a; \
+	  $(LOCAL_KUBECTL) create secret generic forever-web-secrets --from-literal=SOAP_PASSWORD="$$SOAP_PASSWORD" \
+	    --dry-run=client -o yaml | $(LOCAL_KUBECTL) apply -f - >/dev/null
+	@$(RENDER) k8s/web | yq 'select(.kind != "Ingress")' | \
+	  yq '(select(.kind == "Deployment") | .spec.template.spec.containers[0].env[] | select(.name == "SERVER_NAME") | .value) = "$(LOCAL_WEB_NAME)"' | \
+	  $(LOCAL_KUBECTL) apply -f - >/dev/null
+	@printf '%s\n' 'apiVersion: v1' 'kind: Service' 'metadata: { name: web-local }' 'spec:' \
+	  '  type: LoadBalancer' '  loadBalancerClass: service.k8s.aws/nlb' '  selector: { app: web }' \
+	  '  ports: [{ name: http, port: $(LOCAL_WEB_PORT), targetPort: 8000 }]' | $(LOCAL_KUBECTL) apply -f - >/dev/null
+	@$(LOCAL_KUBECTL) rollout status deploy/web --timeout=300s
+	@echo "website on http://localhost:$(LOCAL_WEB_PORT)"
+
+# The bots' model: pulled into bot-chat's store (a new cluster has none, and llama-gpu cannot start without it), then
+# llama-gpu restarted to load it. BOT_BRIDGE_MODEL from local/local.env when it sets one, else the realm's.
+local-model:
+	@model=$$(sed -n 's/^BOT_BRIDGE_MODEL=//p' local/local.env realms/$(REALM)/realm.env | head -1); \
+	  [ -n "$$model" ] || { echo "no BOT_BRIDGE_MODEL in local/local.env or realms/$(REALM)/realm.env" >&2; exit 1; }; \
+	  $(LOCAL_KUBECTL) wait --for=condition=ready pod -l kind-compose/service=bot-chat --timeout=300s >/dev/null && \
+	  $(LOCAL_KUBECTL) exec sts/bot-chat -- ollama pull "$$model" >/dev/null && \
+	  $(LOCAL_KUBECTL) delete pod -l kind-compose/service=llama-gpu --wait=false >/dev/null && \
+	  echo "$$model is in bot-chat's store; llama-gpu restarted to load it"
+
 # The cluster and its stand-ins (RDS, S3, Pod Identity, the NLB class, the gpu node group, metrics-server). RDS's
 # master password is secrets.env's, as on AWS.
 local-cluster: build/kind-eks.yml
 	@set -a; . $(SECRETS); set +a; $(KE) create
 
-# The ECR images the realm runs, pulled into docker if missing (needs AWS_PROFILE), then loaded into the default node
-# group, where the servers run: their references stay the ECR ones, and the nodes never pull them.
+# The ECR images the realm and its website run, pulled into docker if missing (needs AWS_PROFILE), then loaded into the
+# default node group, where they run: their references stay the ECR ones, and the nodes never pull them.
 local-images: kc-render build/kind-eks.yml
-	@imgs=$$(REALM=$(REALM) $(LOCAL_COMPOSE) config --images | grep '^$(SITE_REGISTRY)/' | sort -u); \
+	@imgs=$$( { REALM=$(REALM) $(LOCAL_COMPOSE) config --images; $(LOCAL_WEB_IMAGE); } | grep '^$(SITE_REGISTRY)/' | sort -u); \
 	[ -n "$$imgs" ] || { echo "no $(SITE_REGISTRY) images in the compose files" >&2; exit 1; }; \
 	missing=$$(for i in $$imgs; do docker image inspect $$i >/dev/null 2>&1 || echo $$i; done); \
 	if [ -n "$$missing" ]; then \
