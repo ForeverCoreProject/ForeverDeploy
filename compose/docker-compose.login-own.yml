@@ -71,7 +71,9 @@ services:
         limits: { memory: 10G }
 
 configs:
-  # a few bots, enough to see them share the login's bot accounts
+  # a few bots, enough to see them share the login's bot accounts: MaxBots awake at once, PoolMax characters in all
+  # (3000 by default, which would also add bot accounts to the login)
   test-overrides:
     content: |
       Playerbot.World.MaxBots = 20
+      Playerbot.World.PoolMax = 40

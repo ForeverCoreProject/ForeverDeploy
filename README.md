@@ -243,13 +243,13 @@ make local-delete   # everything
 Two ways to run it:
 
 - **`LOCAL_LOGIN=own`** (the default): one login and two realms, all on this machine, to try a change to the login or
-  the realms before live. Realm 70 **Forever** has the bnetserver and the auth database, as live; realm 74 **Forever
-  Test** (`127.0.0.1:8095`) keeps its databases on a second RDS stand-in and joins that login exactly as it joins the
+  the realms before live. Realm 70 **Forever** has the bnetserver and the auth database, as live; realm 74 **LTR**
+  (`127.0.0.1:8095`) keeps its databases on a second RDS stand-in and joins that login exactly as it joins the
   live one. Accounts are this login's own: sign up on the local website (`http://127.0.0.1:8088`), and play with a
   launcher built for `127.0.0.1` (ForeverLauncher's `FOREVER_SERVER_ADDRESS`, `FOREVER_WEBSITE` and `FOREVER_PROFILE`).
 - **`LOCAL_LOGIN=live`**: the test realm alone, on the live login. Needs `make login-apply` once (`login-db-tunnel` in
-  the live cluster; restarts no realm). Play with the ordinary launcher: an administrator account sees **Forever
-  Test** in the realm list. The realm writes to the live auth database only what any realm does (its own realm list
+  the live cluster; restarts no realm). Play with the ordinary launcher: an administrator account sees **LTR**
+  in the realm list. The realm writes to the live auth database only what any realm does (its own realm list
   row and online state, its characters' counts, and the bot accounts its bots need). The tunnel is a `kubectl
   port-forward` on your AWS credentials: when they expire the realm loses its accounts until `make local-up` runs again.
 
