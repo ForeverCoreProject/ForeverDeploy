@@ -37,6 +37,12 @@ rds:
 s3:
   buckets: [SITE_DATA_BUCKET]
 
+# terraform/ecr.tf: the registry the realm's images come from. Every node pulls SITE_REGISTRY's images from kind-eks's
+# own registry and from nothing else, so an image make local-images did not push fails to pull, as one missing from
+# ECR does. Needs kind-eks 0.1.0 or later.
+ecr:
+  registries: [SITE_REGISTRY]
+
 # terraform/data.tf data_sync_pod_identity: read-only on the bucket for forever/game-data-sync
 podIdentity:
   - namespace: forever

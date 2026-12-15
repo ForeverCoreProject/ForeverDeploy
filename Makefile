@@ -152,7 +152,7 @@ KC_PROFILES = $(if $(filter local,$(KC_TARGET)),-profile local-gpu)
 KC         = REALM=$(REALM) $(KCOMPOSE) -c build/kind-compose.yml -target $(KC_TARGET) $(KC_ENV) $(KC_PROFILES)
 
 .PHONY: kc-render kc-up kc-down kc-ps local-up local-down local-delete local-cluster local-images local-objects \
-        local-data local-db local-web local-model
+        local-data local-db local-web local-model kind-eks-version
 
 # build/kind-compose.yml and build/env/: the targets and env files with your site's values filled in
 kc-render: site-env
@@ -177,7 +177,8 @@ kc-ps: kc-render
 #                        website on 127.0.0.1:8088 and the bots' model (local-web, local-model)
 #   make local-down      the realm's services (the cluster, its databases and data stay)
 #   make local-delete    the whole cluster (and its kind-forever context)
-# kind-eks itself: brew install blairham/tap/kind-eks (or KIND_EKS=<path> for a checkout's build)
+# kind-eks itself: brew install blairham/tap/kind-eks (or KIND_EKS=<path> for a checkout's build), 0.1.0 or later for
+# its ECR stand-in (kind-eks-version checks)
 KIND_EKS       ?= kind-eks
 KE              = $(KIND_EKS) -c build/kind-eks.yml
 LOCAL_KUBECTL  := kubectl --context kind-forever -n $(NAMESPACE)
@@ -238,12 +239,17 @@ local-model:
 
 # The cluster and its stand-ins (RDS, S3, Pod Identity, the NLB class, the gpu node group, metrics-server). RDS's
 # master password is secrets.env's, as on AWS.
-local-cluster: build/kind-eks.yml
+local-cluster: kind-eks-version build/kind-eks.yml
 	@set -a; . $(SECRETS); set +a; $(KE) create
 
-# The ECR images the realm and its website run, pulled into docker if missing (needs AWS_PROFILE), then loaded into the
-# default node group, where they run: their references stay the ECR ones, and the nodes never pull them.
-local-images: kc-render build/kind-eks.yml
+# kind-eks before 0.1.0 has no ecr: section and no push; it would stop at "unknown field ecr" instead of saying so.
+kind-eks-version:
+	@$(KIND_EKS) push -h >/dev/null 2>&1 || \
+	  { echo "$(KIND_EKS) has no ECR stand-in (kind-eks push); local/kind-eks.yml needs 0.1.0 or later: brew upgrade kind-eks" >&2; exit 1; }
+
+# The ECR images the realm and its website run, pulled into docker if missing (needs AWS_PROFILE), then pushed into
+# kind-eks's ECR stand-in under the same names, from which every node pulls them as it would from ECR.
+local-images: kind-eks-version kc-render build/kind-eks.yml
 	@imgs=$$( { REALM=$(REALM) $(LOCAL_COMPOSE) config --images; $(LOCAL_WEB_IMAGE); } | grep '^$(SITE_REGISTRY)/' | sort -u); \
 	[ -n "$$imgs" ] || { echo "no $(SITE_REGISTRY) images in the compose files" >&2; exit 1; }; \
 	missing=$$(for i in $$imgs; do docker image inspect $$i >/dev/null 2>&1 || echo $$i; done); \
@@ -251,7 +257,7 @@ local-images: kc-render build/kind-eks.yml
 	  aws ecr get-login-password | docker login --username AWS --password-stdin $(SITE_REGISTRY); \
 	  for i in $$missing; do docker pull $$i; done; \
 	fi; \
-	$(KE) load -node-group default $$imgs
+	$(KE) push $$imgs
 
 # The external objects (claims, service account, the overrides ConfigMap), the certificates copied from the live
 # cluster's forever-certs Secret (read-only there), and the Secrets k8s/jobs/rds-init.yaml reads, from secrets.env.

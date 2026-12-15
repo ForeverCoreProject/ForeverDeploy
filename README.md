@@ -198,12 +198,12 @@ client build and game data, and its own login server (3.3.5 uses `authserver`, n
   objects. That cut-over is not decided, so `kc-up` and `kc-down` refuse this target; the plan and what was found
   so far are in `docs/kind-compose-cutover.md`.
 - **local**, the same cluster's shape on this machine: `local/kind-eks.yml` describes it for
-  [kind-eks](https://github.com/blairham/kind-eks) — the node groups, `gp3`, the NLB class, the RDS endpoint, the data bucket and
-  game-data-sync's Pod Identity association, each served by a local stand-in, with your site's values filled in from
+  [kind-eks](https://github.com/blairham/kind-eks) — the node groups, `gp3`, the NLB class, the RDS endpoint, the data bucket,
+  the ECR registry and game-data-sync's Pod Identity association, each served by a local stand-in, with your site's values filled in from
   `site.env`. The only setting that differs is `PUBLIC_ADDRESS` (`local/local.env`).
 
 ```sh
-brew install blairham/tap/kind-eks   # once
+brew install blairham/tap/kind-eks   # once (0.1.0 or later: brew upgrade kind-eks)
 make local-up       # cluster, ECR images, external objects, game data, databases, then kind-compose up
 make kc-ps KC_TARGET=local
 make local-down     # the services; the cluster, databases and data stay
@@ -215,6 +215,11 @@ game data from the bucket and `forever-certs` from the live cluster. Every step 
 image (`ghcr.io/blairham/kind-eks`, at the installed version) the first time it needs it, and adds the
 `kind-forever` context to your kubeconfig without changing your current one. To run a kind-eks checkout instead, pass
 `KIND_EKS=<path to its build/kind-eks>` and build its image there first (`make image`).
+
+The realm's images reach the cluster as they do on EKS: `local-up` pulls them from ECR into docker and `kind-eks push`es
+them into the cluster's ECR stand-in, from which every node pulls them by their ECR names; an image that was never
+pushed fails to pull. A cluster created by kind-eks before 0.1.0 cannot use the stand-in (`create` says so):
+`make local-delete`, then `make local-up`.
 
 ## Infrastructure
 
