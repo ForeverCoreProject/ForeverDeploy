@@ -201,13 +201,19 @@ A realm is a directory under `realms/` plus a kustomization under `k8s/realms/`.
 carries what its flavor shares (bnetserver, the `game` NLB, `bot-chat`) and keeps the unsuffixed object names. A
 second realm of the same flavor needs, in this order:
 
-1. **Server support** (ForeverCore issues, linked from this repo's issues): the entrypoint must honor `REALM_ID`
-   (today `RealmID 70` is written into worldserver.conf), take per-realm database names (`characters`, `playerbot`),
-   a world port, and `REALM_TYPE` (`GameType` and `realmlist.icon`).
+1. **Server support**: done in ForeverCore's image (`docker/README.md`, "Several realms" and "Central login"). A realm
+   is configured by `REALM_ID`, `REALM_NAME`, `REALM_TYPE`, `WORLD_PORT`, its own database names (`CHARACTERS_DB`,
+   `PLAYERBOT_DB`, optionally `WORLD_DB`/`HOTFIXES_DB`) and `REALM_SECURITY`, and registers itself in the login's
+   `auth.realmlist` at start; bnetserver lists it within 10 seconds, without a restart. Create its databases on RDS
+   first (the worldserver fills empty ones).
 2. **A flavor kustomization** (`k8s/flavors/<flavor>/`): bnetserver, the NLB and `bot-chat` move out of the first
    realm into it, with the same object names so nothing is recreated.
 3. **The realm**: `k8s/realms/<realm>/` with `nameSuffix: -<realm>`, its own `forever-env`/`overrides`, its own world
    port on the NLB, and its own game data volume (the `game-data` claim is ReadWriteOnce).
+
+**Taking a realm away**: stop its worldserver (it reads offline), set `REALM_SECURITY=3` (administrators alone see
+it), or, for good, delete its `auth.realmlist` row after stopping it (ForeverCore `docker/README.md`, "Taking a realm
+away"). Never reuse a deleted realm's id for another realm while players' characters still sit in its databases.
 
 **Stubs.** A realm with `ENABLED=0` in its `realm.env` is described but never rendered, diffed or applied.
 `flavors/cata-classic` with its realm `realms/classic` is one: Cataclysm Classic, from TrinityCore's `cata_classic`
