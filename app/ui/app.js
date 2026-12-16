@@ -72,6 +72,7 @@ async function loadRealms() {
   }
   if (context !== $('context').value) return;   // another cluster was chosen meanwhile
   showError('realms-error', null);
+  $('realms-title').textContent = isLive() ? 'Realms on the live server' : 'Realms on this Mac';
   const managed = r.workloads.find((w) => w.managed);
   $('realms-players').textContent = r.players && managed
     ? `${managed.title}: ${r.players.length ? `${r.players.length} online (${r.players.join(', ')})` : 'no players online'}, ${r.botsOnline} bots`

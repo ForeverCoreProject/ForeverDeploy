@@ -63,13 +63,13 @@ fn role(namespace: &str, name: &str) -> Option<&'static str> {
     }
 }
 
-/// The server's workloads out of `kubectl get deployments,statefulsets,pods -A -o json`, realms first.
+/// The server's workloads out of `kubectl get deployments,statefulsets,pods,configmaps -A -o json`, realms first.
 pub fn read(list: &Value, realms: &[Realm]) -> Vec<Workload> {
     let items = list["items"].as_array().map(Vec::as_slice).unwrap_or_default();
     let text = |v: &Value| v.as_str().unwrap_or_default().to_string();
     let managed = managed_world(items);
     let mut found = Vec::new();
-    for item in items.iter().filter(|i| i["kind"] != "Pod") {
+    for item in items.iter().filter(|i| i["kind"] == "Deployment" || i["kind"] == "StatefulSet") {
         let (namespace, name) = (text(&item["metadata"]["namespace"]), text(&item["metadata"]["name"]));
         let Some(role) = role(&namespace, &name) else { continue };
         let wanted = item["spec"]["replicas"].as_i64().unwrap_or(1);
@@ -81,7 +81,11 @@ pub fn read(list: &Value, realms: &[Realm]) -> Vec<Workload> {
         // a stub (ENABLED=0) runs nowhere, though its folder may name the same world server
         let realm = realms.iter().find(|r| r.enabled && r.namespace == namespace && r.workload == name);
         let title = match role {
-            "world" => realm.map(|r| r.name.clone()).filter(|n| !n.is_empty()).unwrap_or_else(|| format!("{namespace}/{}", name.trim_start_matches("world-"))),
+            "world" => realm
+                .map(|r| r.name.clone())
+                .filter(|n| !n.is_empty())
+                .or_else(|| cluster_name(items, &namespace, &name))
+                .unwrap_or_else(|| format!("{namespace}/{}", name.trim_start_matches("world-"))),
             "login" => "Login server".into(),
             "website" => "Website".into(),
             _ => "Bot chat".into(),
@@ -104,6 +108,16 @@ pub fn read(list: &Value, realms: &[Realm]) -> Vec<Workload> {
     let order = |r: &str| ["world", "login", "website", "bots"].iter().position(|x| *x == r);
     found.sort_by(|a, b| (order(a.role), &a.namespace, &a.name).cmp(&(order(b.role), &b.namespace, &b.name)));
     found
+}
+
+/// The realm's name as the cluster has it (its forever-env ConfigMap), for a realm the checkout does not know.
+fn cluster_name(items: &[Value], namespace: &str, workload: &str) -> Option<String> {
+    let config = match workload.strip_prefix("world-") {
+        Some(ruleset) => format!("forever-env-{ruleset}"),
+        None => "forever-env".into(),
+    };
+    let found = items.iter().find(|i| i["kind"] == "ConfigMap" && i["metadata"]["namespace"] == namespace && i["metadata"]["name"] == config.as_str())?;
+    found["data"]["REALM_NAME"].as_str().filter(|n| !n.is_empty()).map(String::from)
 }
 
 /// (namespace, name) of the one world server the website manages: its REALM_NAMESPACE and WORLD_WORKLOAD, by default
@@ -136,7 +150,7 @@ fn pods(items: &[Value], workload: &Value) -> (i64, Option<String>) {
 }
 
 pub async fn workloads(context: &str, realms: &[Realm]) -> Result<Vec<Workload>> {
-    let args = ["--context", context, "--request-timeout=20s", "get", "deployments,statefulsets,pods", "-A", "-o", "json"];
+    let args = ["--context", context, "--request-timeout=20s", "get", "deployments,statefulsets,pods,configmaps", "-A", "-o", "json"];
     let text = run::output("kubectl", &args, None).await?;
     let list: Value = serde_json::from_str(&text).map_err(|e| format!("kubectl: {e}"))?;
     Ok(read(&list, realms))
