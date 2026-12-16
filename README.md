@@ -338,6 +338,19 @@ those settings and runs the local realm against the local auth database, as befo
 The hand-made Secrets (`forever-secrets`, `forever-certs`, `forever-web-secrets`) live in `wow-forever-login`;
 `make secrets-copy` puts the realms' one in each realm group.
 
+## The LTR: trying a build on this machine
+
+The local kind cluster (`CONTEXT=kind-forever`) runs the **LTR**, a realm group of this machine alone: `realms/wow-forever-ltr/`
+(Normal, PvP and RP, each with `CLUSTER=local`) in the namespace `wow-forever-ltr`, with its own login and website in
+`wow-forever-login` and its own databases on the RDS stand-in. With `CONTEXT=kind-forever` the Makefile renders and
+applies the LTR's realms only; on any other cluster never (`realm-diff` and `realm-apply` refuse a realm of the other
+side). The live group and the PTR are live's alone.
+
+To try a server build before it is released: push its image into the cluster (`kind-eks -c build/kind-eks.yml push
+<image>`), then `make login-apply realm-apply REALM=wow-forever-ltr/<ruleset> CONTEXT=kind-forever SERVER_TAG=<tag>` (or
+each ruleset in turn). Play it with a launcher built for 127.0.0.1 (ForeverLauncher's local build); the released
+launcher logs in to the live login and does not see the LTR.
+
 ## The bots' namespace
 
 `bot-chat` (Ollama on the GPU node, the bots' chat model) serves every realm in the cluster from its own namespace,
