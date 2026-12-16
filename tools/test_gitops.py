@@ -70,6 +70,7 @@ class Stages(unittest.TestCase):
         self.assertEqual(gitops.stage_of('login'), 'live')     # one login for every group: it moves with live
         self.assertIsNone(gitops.stage_of('web'))
         self.assertIsNone(gitops.stage_of('bots'))
+        self.assertIsNone(gitops.stage_of('admin'))     # the website's image: it moves with WEB_TAG
 
     def test_freight_needs_both_images_at_one_version_and_live_takes_it_from_ptr(self):
         made = gitops.kargo({'ptr': {'a-ptr-n': ['SITE_REGISTRY/forever-trinitycore']}, 'live': {'login': ['SITE_REGISTRY/forever-trinitycore']}},

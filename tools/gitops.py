@@ -77,7 +77,7 @@ def split_image(image):
 def apps(root=ROOT):
     """name -> its kustomization in this repo. Stubs (ENABLED=0) and realms for a local cluster (CLUSTER=local, the LTR)
     are left out, as `make` leaves them out on any cluster but kind-forever."""
-    found = {'login': 'k8s/login', 'web': 'k8s/web', 'bots': 'k8s/bots'}
+    found = {'login': 'k8s/login', 'web': 'k8s/web', 'bots': 'k8s/bots', 'admin': 'k8s/admin'}
     for env in sorted(root.glob('realms/*/*/realm.env')):
         settings = read_env(env)
         if settings.get('ENABLED') == '0' or settings.get('CLUSTER') == 'local':
@@ -118,7 +118,7 @@ def overlay(objects, base, site, kept):
 
 def stage_of(app):
     """The Kargo stage that moves an app's server version; None: it has none (its version comes with the commit)."""
-    if app in ('web', 'bots'):
+    if app in ('web', 'bots', 'admin'):
         return None
     if app == 'login':
         return 'live'
