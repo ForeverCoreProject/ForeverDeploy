@@ -1,0 +1,71 @@
+/* What the launcher's style.css (shared/) does not have. Colors and type are its variables. */
+.logo { width: 34px; height: 34px; }
+.cluster { grid-column: 2; }
+.cluster select { padding: 6px 30px 6px 12px; font-size: 13px; font-weight: 600; }
+.cluster.live select { border-color: rgba(240, 181, 74, 0.6); color: var(--warn); }
+.head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; }
+.head .btn { flex: none; }
+.rows { display: grid; gap: 8px; }
+.rows > .item { display: flex; align-items: center; gap: 14px; padding: 12px 14px; background: var(--slate-2); border-radius: 4px; }
+.rows > .item.on { box-shadow: inset 3px 0 0 var(--blue); }
+.item .what { flex: 1; min-width: 0; display: grid; gap: 2px; }
+.item .what strong, .item .what span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; user-select: text; }
+.item .what span { font-size: 12.5px; color: var(--muted); }
+.item .do { display: flex; gap: 6px; flex: none; }
+.dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); flex: none; }
+.dot.running { background: var(--ok); }
+.dot.starting { background: var(--warn); }
+.dot.stopped { background: var(--ko); }
+.notice { padding: 10px 14px; border-radius: 4px; background: rgba(240, 181, 74, 0.1); color: var(--warn); font-size: 13px; white-space: pre-line; }
+#review { display: grid; gap: 10px; padding-top: 14px; border-top: 1px solid var(--line); }
+.diff { height: auto; max-height: 420px; }
+.diff .add { color: var(--ok); }
+.diff .del { color: #ffb4b4; }
+.diff .obj { color: #8cc8ff; font-weight: 700; }
+.item.account { flex-wrap: wrap; }
+.levels { flex-basis: 100%; display: grid; gap: 6px; }
+.levels form { display: grid; grid-template-columns: 1fr 170px 170px auto; align-items: center; gap: 8px; font-size: 13px; }
+.levels select { padding: 6px 30px 6px 10px; font-size: 13px; }
+.error { white-space: pre-line; user-select: text; }
+.do { display: flex; gap: 6px; flex: none; }
+.do.end { justify-content: flex-end; }
+.btn.danger { color: #fff; border: 0; background: #b94141; }
+.btn.danger:hover:not(:disabled) { background: #cf5050; }
+dialog { width: 560px; padding: 22px 24px; color: var(--text); background: var(--slate-2); border: 1px solid var(--line-2); border-radius: 6px; }
+dialog::backdrop { background: rgba(0, 0, 0, 0.6); }
+dialog form { display: grid; gap: 14px; }
+dialog h2, dialog p { margin: 0; }
+#type-text { white-space: pre-line; }
+.two { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.rows > .item > select { width: 210px; flex: none; padding: 6px 30px 6px 12px; font-size: 13px; }
+#versions-notes { display: grid; gap: 10px; }
+#versions-notes h3 { margin: 0; }
+.panel > h3 { margin: 10px 0 0; }
+#countdown select { width: 130px; flex: none; }
+#moderate-duration-row[hidden] { display: none; }
+.panel form.row .btn { flex: none; white-space: nowrap; }
+#realms-list { display: grid; gap: 18px; }
+.group { display: grid; gap: 6px; }
+.group h3 { margin: 0 0 2px; font-size: 12px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); }
+details.realm-card { background: var(--slate-2); border-radius: 4px; }
+details.realm-card > summary { display: flex; align-items: center; gap: 10px; padding: 12px 14px; cursor: pointer; list-style: none; }
+details.realm-card > summary::-webkit-details-marker { display: none; }
+details.realm-card > summary::after { content: ""; margin-left: 4px; width: 7px; height: 7px; border-right: 2px solid var(--muted); border-bottom: 2px solid var(--muted); transform: rotate(45deg); transition: transform 0.15s; flex: none; }
+details.realm-card[open] > summary::after { transform: rotate(-135deg); }
+details.realm-card > summary:hover { background: rgba(255, 255, 255, 0.03); }
+details.realm-card .sum { margin-left: auto; font-size: 13px; color: var(--muted); white-space: nowrap; }
+.badge { padding: 1px 8px; border-radius: 999px; font-size: 11.5px; font-weight: 600; background: rgba(255, 255, 255, 0.08); color: var(--muted); white-space: nowrap; }
+.badge.warn { background: rgba(240, 181, 74, 0.15); color: var(--warn); }
+.badge.bad { background: rgba(255, 90, 90, 0.15); color: #ff9b9b; }
+details.realm-card dl { display: grid; grid-template-columns: 110px 1fr; gap: 6px 14px; margin: 0; padding: 4px 14px 12px 32px; font-size: 13px; }
+details.realm-card dt { color: var(--muted); }
+details.realm-card dd { margin: 0; user-select: text; overflow-wrap: anywhere; }
+details.realm-card > .do { padding: 0 14px 14px 32px; flex-wrap: wrap; }
+/* the launcher's dropdowns (shared/style.css), sized for this app */
+.cluster .dropdown { width: 190px; }
+.cluster .dropdown-button { height: 34px; padding: 0 12px; font-size: 13px; font-weight: 600; }
+.cluster.live .dropdown-button { border-color: rgba(240, 181, 74, 0.6); color: var(--warn); }
+.rows > .item > .dropdown, #countdown .dropdown { width: 210px; flex: none; }
+#countdown .dropdown { width: 140px; }
+.cluster .dropdown-button, .levels .dropdown-button, .rows .dropdown-button, #countdown .dropdown-button { min-height: 0; height: 34px; padding: 0 12px; font-size: 13px; }
+dialog { overflow: visible; }

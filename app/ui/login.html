@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Forever Control</title>
+  <link rel="stylesheet" href="shared/style.css">
+  <link rel="stylesheet" href="shared/login.css">
+</head>
+<body class="login">
+  <div class="drag" data-tauri-drag-region></div>
+  <main>
+    <div class="login-logo"><img src="shared/art/logo.svg" alt=""><strong>CONTROL</strong></div>
+    <h1>Administrators</h1>
+    <p class="who">Log in with your Forever account.</p>
+    <form id="form">
+      <input id="email" type="email" required autocomplete="username" placeholder="E-mail address" aria-label="E-mail address">
+      <div class="password" style="margin-top: 14px">
+        <input id="password" type="password" required autocomplete="current-password" placeholder="Password" aria-label="Password">
+      </div>
+      <p class="error" id="error" role="alert" hidden></p>
+      <button class="btn primary big" type="submit" id="submit">Log in</button>
+      <div class="keep"><label><input type="checkbox" id="keep"><span>Keep me logged in</span></label></div>
+    </form>
+  </main>
+  <script src="login.js"></script>
+</body>
+</html>

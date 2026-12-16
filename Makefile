@@ -21,6 +21,7 @@
 #   make tf-plan         terraform (AWS_PROFILE is set for you)
 #   make compose-config  the realm as compose services, fully resolved
 #   make kc-dry-run      the realm through kind-compose onto EKS, server-side dry run (KC_TARGET=local: this machine)
+#   make app             Forever Control (app/): realms, deploys and accounts in a window, for server administrators
 #   make local-up        the realm on an EKS-shaped kind cluster on this machine (local/kind-eks.yml)
 
 SHELL        := /bin/bash
@@ -484,3 +485,35 @@ local-db: build/site.sed
 	  h=$$(sed -n 's/^TEST_DB_HOST=//p' local/login-own.env) yq '.metadata.name = "rds-init-test" | (.spec.template.spec.containers[0].env[] | select(.name == "DB_HOST") | .value) = strenv(h)' \
 	    k8s/jobs/rds-init.yaml | $(LOCAL_KUBECTL) apply -f - >/dev/null; \
 	  $(LOCAL_KUBECTL) wait --for=condition=complete job/rds-init-test --timeout=180s; }
+
+# --- Forever Control (app/) ------------------------------------------------------------------------------------------
+# The desktop app deploys from the checkout it was built in. Its look is the launcher's own files, from the launcher
+# release the website offers (LAUNCHER_TAG), or from a checkout: LAUNCHER_DIR=../ForeverLauncher
+LAUNCHER_DIR  ?=
+# The checkout the app deploys from until another is chosen in it
+DEPLOY_DIR    ?= $(CURDIR)
+APP_LAUNCHER  := $(shell sed -n 's/^LAUNCHER_TAG=//p' versions.env)
+TAURI         := npx --yes @tauri-apps/cli@2.13.1
+
+.PHONY: app app-build app-dev app-shared app-ca app-test
+app: app-build app-ca
+	open "app/src-tauri/target/release/bundle/macos/Forever Control.app"
+app-build: app-shared
+	cd app && FOREVER_DEPLOY_DIR="$(DEPLOY_DIR)" $(TAURI) build --bundles app
+app-dev: app-shared app-ca
+	cd app && FOREVER_DEPLOY_DIR="$(DEPLOY_DIR)" $(TAURI) dev
+app-test: app-shared
+	python3 -B -m unittest discover tools
+	cd app/src-tauri && cargo test
+
+app-shared:
+	@rm -rf build/launcher app/ui/shared app/src-tauri/icons && mkdir -p build/launcher app/ui/shared
+	@if [ -n "$(LAUNCHER_DIR)" ]; then mkdir -p build/launcher/app/src-tauri && cp -R "$(LAUNCHER_DIR)/app/ui" build/launcher/app/ && cp -R "$(LAUNCHER_DIR)/app/src-tauri/icons" build/launcher/app/src-tauri/; \
+	else curl -fsSL "https://codeload.github.com/blairham/ForeverLauncher/tar.gz/refs/tags/$(APP_LAUNCHER)" | tar -xz --strip-components=1 -C build/launcher; fi
+	@cp -R build/launcher/app/ui/style.css build/launcher/app/ui/login.css build/launcher/app/ui/art app/ui/shared/
+	@cp -R build/launcher/app/src-tauri/icons app/src-tauri/icons
+
+# The certificate (public) the login server's TLS is checked against, from the launcher's build variables
+app-ca:
+	@test -f "$(SITE_DIR)/forever_root_ca.crt" || { c=$$(gh variable get FOREVER_CA_CERT -R blairham/ForeverLauncher) && \
+	  printf '%s\n' "$$c" > "$(SITE_DIR)/forever_root_ca.crt" && echo "wrote $(SITE_DIR)/forever_root_ca.crt"; }

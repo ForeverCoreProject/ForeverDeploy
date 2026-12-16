@@ -29,6 +29,7 @@ the buckets and the AWS profile live in your own `site.env`, and the passwords i
 | `k8s/login/` | The central login's shared parts: `login-db-tunnel`, the way in to the auth database for realms outside the cluster |
 | `k8s/jobs/` | One-shot Jobs run by hand (`rds-init`) |
 | `compose/` | The same realm as compose services (local) and through kind-compose onto EKS |
+| `app/` | Forever Control, the desktop app for server administrators (see "Forever Control") |
 | `terraform/` | The cluster, node groups, RDS, ECR, data bucket, GitHub OIDC roles |
 | `shared/mysql-init/` | Database bootstrap for a local MySQL (compose `local-db` profile) |
 
@@ -49,6 +50,52 @@ k8s, compose or kind-compose replaces them from `site.env` and stops with "site.
 set, so a placeholder never reaches the cluster. To start a new deployment: copy the templates, `make tf-init`,
 `make tf-apply`, then fill `site.env` from `terraform output`.
 
+### Keeping your site in a private repo
+
+Your site can live in a git repository of its own instead of a home folder: one place to change it, a history of every
+change, and the only way Argo CD can read it (see "Deploying with Argo CD and Kargo"). Make it **private**, because it names
+your account, registry and addresses, and keep `secrets.env` out of it:
+
+```sh
+gh repo create <you>/<Name>Site --private
+git clone git@github.com:<you>/<Name>Site.git && cd <Name>Site
+cp ~/.config/forever/eks/{site.env,terraform.tfvars,backend.hcl} .
+printf 'secrets.env\n*.secret.env\n*.tfstate*\n' > .gitignore
+git add -A && git commit -m "site settings" && git push
+```
+
+The Makefile takes it with `SITE_DIR`, and the passwords from where they were: `make diff SITE_DIR=~/<path>/<Name>Site
+SECRETS=~/.config/forever/eks/secrets.env`. A password committed by mistake is a password to change; deleting the file does
+not take it out of the history.
+
+## Deploying with Argo CD and Kargo
+
+**Planned; the Terraform is ready and off.** Today a deploy is `make …-apply` from your machine. The aim is that the
+cluster deploys itself from git:
+
+- **Argo CD** keeps the cluster equal to the repo: a merged change is applied, and a hand edit in the cluster is put back.
+- **Kargo** moves a set of versions that belong together (a **freight**: world server, bot bridge and login server of one
+  ForeverCore release) through **stages**, from a test cluster to the PTR to live. It finds new images in the registry
+  (**warehouses**), and a **promotion** commits the new versions to git, which Argo CD then applies.
+- **Forever Control** is the front end: it shows the freight and the stages, and promotes. A promotion to live is never
+  automatic: the app checks who is online first and can count down in the game.
+
+Both run on **Fargate**, in namespaces of their own, so they take no room on the game nodes; cert-manager too, because Kargo's
+admission webhooks need a certificate. Turn it on with `enable_gitops = true` in `terraform.tfvars`, then `make tf-plan` and
+`make tf-apply` (`terraform/gitops.tf`).
+
+Things to know before you do:
+
+- Argo CD reads only git, so your site has to be in a private repo (above), and Argo CD needs read access to it: a
+  GitHub deploy key, added as a repository Secret in the `argocd` namespace.
+- Fargate cannot use EKS Pod Identity, so Kargo reads the registry through an IRSA role (`terraform/gitops.tf` makes it).
+- ForeverCore's versions are release candidates (`v0.1.43-rc.5`). A warehouse's `>=0.0.0` skips those: its constraint has to
+  allow prereleases.
+- Fargate makes a VM per pod, sized from the pod's requests plus 256Mi and rounded up, so every container states its
+  requests; the three together cost tens of dollars a month.
+- Nothing has a public address: `kubectl port-forward -n argocd svc/argocd-server 8080:80` and `kubectl port-forward -n kargo
+  svc/kargo-api 8081:80` open their web pages. Kargo's admin password is `terraform output -raw kargo_admin_password`.
+
 ## Everyday use
 
 ```sh
@@ -68,6 +115,50 @@ always puts this repo's state back, so settings edited live (the website's admin
 Secrets stay in `secrets.env` in your site folder (`MYSQL_ROOT_PASSWORD`, `DB_PASSWORD`, `SOAP_PASSWORD`,
 `RDS_ADMIN_PASSWORD`); the Makefile reads it for terraform and compose. In the cluster they are the
 `forever-secrets`, `forever-web-secrets`, `rds-admin` and `forever-certs` Secrets, created by hand.
+
+## Forever Control
+
+`make app` builds and opens a macOS app (Tauri, `app/`) with five pages, for the live cluster or this machine's kind one:
+
+- **Realms:** what runs, which version, who is online; start, stop and restart; add and remove a ruleset (below).
+- **Players:** who is on the live realm the website manages; kick, ban, message everyone, and restart with a countdown the
+  server itself gives in chat (same version and settings: a deploy or a settings change still needs its own restart).
+- **Versions:** what `origin/main` pins for each realm, the login server, the website and the launcher, next to what is
+  released. Choosing other releases, newer or older, opens a pull request once their images are in the registry. Going back
+  does not undo what a newer server changed in the databases.
+- **Deploy:** the make targets above. It shows a target's diff, then applies it.
+- **Accounts:** find an account and set its level, on every realm or one. Needs a website with `/api/admin/accounts`
+  (ForeverLauncher `docs/ADMIN_API.md`).
+
+**Who can use it.** You log in with a Forever account that is an administrator on every realm. The app has the server
+confirm that again before every change, and does nothing when the server cannot. That is the app's own door: deploys run `make`
+and `kubectl` with your cluster credentials, so those credentials are what protects the cluster, with or without the app.
+It reaches the website through a `kubectl port-forward`, never over its public address, which may be plain HTTP.
+
+**What it refuses.** Applying something whose diff you have not been shown, or that changed since; applying to the live
+cluster from a checkout with uncommitted changes or not at `origin/main`, or from one with realm groups while the server from
+before them still runs (a second one would start on the same databases). When players are online, or nobody can say (the
+website knows only the one realm it manages), it asks first.
+
+Its look is the launcher's: `make app-shared` takes the styles and artwork from the release in `LAUNCHER_TAG`. `make app-ca`
+puts the login server's public CA certificate in your site folder. `make app-test` runs the tests; `cargo test -- --ignored`
+in `app/src-tauri` adds the checks against the real clusters, which only read.
+
+### Adding and removing a ruleset
+
+For the layout with realm groups (`realms/<group>/<ruleset>/`); a new group also needs Terraform and an address, and is
+made by hand. The app does each step on **Realms** and **Deploy**; `tools/realm.py` is the same thing in a terminal.
+
+| | Add | Remove |
+|---|---|---|
+| 1. Pull request | **Add realm**: `tools/realm.py add GROUP/RULESET --type pvp --name "…"`. It chooses the realm id, the port and the database names, and says whether the group's node has room | **Remove**: `tools/realm.py remove GROUP/RULESET` |
+| 2. After the merge | **Update checkout**, then **Create databases**: `tools/realm.py databases GROUP/RULESET --context …` | **Update checkout**, then deploy the group (closes its port) |
+| 3. In the cluster | deploy the group (opens its port), then the realm | **Delete from cluster**: `tools/realm.py retire GROUP/RULESET --context …` (`--dry-run` only says what) |
+
+A new realm is seen by administrators only (`REALM_SECURITY=3`) until you set it to `0`; taking the line out does not open it.
+Removing a realm deletes its world server, settings and bot chat data, and **never its databases**: the characters stay. Its id
+and database names are not given out again. The first realm of a group cannot be removed, and a group has one realm for each
+of the game's ruleset cards (Normal, PvP, Roleplay).
 
 ## Releasing a server change
 
