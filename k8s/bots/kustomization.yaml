@@ -21,7 +21,7 @@ configMapGenerator:
       annotations: { config.kubernetes.io/local-config: "true" }
   # the model to download: the one the first realm's bots use (the Bots tab can pull others into the same store)
   - name: realm
-    envs: [../../realms/forever/normal/realm.env]
+    envs: [../../realms/wow-forever-live/normal/realm.env]
     options:
       disableNameSuffixHash: true
       annotations: { config.kubernetes.io/local-config: "true" }

@@ -1,8 +1,8 @@
-# Realm ptr/normal: "PTR", realm 80, world server world-normal in namespace realm-ptr, world port 8095.
-# Settings: flavors/forever/flavor.env and realms/ptr/normal/ (realm.env, overrides/, versions.env).
+# Realm wow-forever-ptr/normal: "PTR", realm 80, world server world-normal in namespace wow-forever-ptr, world port 8095.
+# Settings: flavors/forever/flavor.env and realms/wow-forever-ptr/normal/ (realm.env, overrides/, versions.env).
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
-namespace: realm-ptr
+namespace: wow-forever-ptr
 nameSuffix: -normal
 resources:
   - ../../../world
@@ -10,23 +10,23 @@ components:
   - ../../../world/versions
 labels:
   # every object and pod, for filtering (forever.game/realm, below, is also its pods' selector)
-  - pairs: { app.kubernetes.io/part-of: forever, app.kubernetes.io/component: world, forever.game/group: ptr }
+  - pairs: { app.kubernetes.io/part-of: forever, app.kubernetes.io/component: world, forever.game/group: wow-forever-ptr }
     includeTemplates: true
   - pairs: { forever.game/realm: normal }
     includeSelectors: true
 configMapGenerator:
   - name: versions
-    envs: [../../../../versions.env, ../../../../flavors/forever/versions.env, ../../../../realms/ptr/normal/versions.env]
+    envs: [../../../../versions.env, ../../../../flavors/forever/versions.env, ../../../../realms/wow-forever-ptr/normal/versions.env]
     options:
       disableNameSuffixHash: true
       annotations: { config.kubernetes.io/local-config: "true" }
   - name: forever-env
-    envs: [../../../../flavors/forever/flavor.env, ../../../../realms/ptr/normal/realm.env]
+    envs: [../../../../flavors/forever/flavor.env, ../../../../realms/wow-forever-ptr/normal/realm.env]
     options: { disableNameSuffixHash: true }
   - name: overrides
     files:
-      - worldserver.conf=../../../../realms/ptr/normal/overrides/worldserver.conf
-      - worldserver.conf.example=../../../../realms/ptr/normal/overrides/worldserver.conf.example
+      - worldserver.conf=../../../../realms/wow-forever-ptr/normal/overrides/worldserver.conf
+      - worldserver.conf.example=../../../../realms/wow-forever-ptr/normal/overrides/worldserver.conf.example
     options: { disableNameSuffixHash: true }
 patches:
   # its world port (keep equal to WORLD_PORT in realm.env), named for the group's game NLB

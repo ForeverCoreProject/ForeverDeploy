@@ -1,5 +1,5 @@
 # bot-chat moved to its own namespace (k8s/bots). This name keeps http://bot-chat:11434/v1 working for the world server
-# still in this namespace until it moves to realm-forever (make realm-move); then it can go.
+# still in this namespace until it moves to wow-forever-live (make realm-move); then it can go.
 apiVersion: v1
 kind: Service
 metadata: { name: bot-chat }

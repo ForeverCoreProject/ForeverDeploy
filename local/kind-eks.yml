@@ -62,11 +62,11 @@ podIdentity:
     serviceAccount: game-data-sync
     roleArn: arn:aws:iam::000000000000:role/forever-game-data-sync
     s3: { read: [SITE_DATA_BUCKET] }
-  - namespace: realm-forever
+  - namespace: wow-forever-live
     serviceAccount: game-data-sync
     roleArn: arn:aws:iam::000000000000:role/forever-game-data-sync
     s3: { read: [SITE_DATA_BUCKET] }
-  - namespace: realm-ptr
+  - namespace: wow-forever-ptr
     serviceAccount: game-data-sync
     roleArn: arn:aws:iam::000000000000:role/forever-game-data-sync
     s3: { read: [SITE_DATA_BUCKET] }

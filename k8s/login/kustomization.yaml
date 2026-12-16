@@ -22,11 +22,11 @@ configMapGenerator:
       annotations: { config.kubernetes.io/local-config: "true" }
   # bnetserver's and the website's settings: the flavor's and the first realm's, with the login's own address (below)
   - name: forever-env
-    envs: [../../flavors/forever/flavor.env, ../../realms/forever/normal/realm.env]
+    envs: [../../flavors/forever/flavor.env, ../../realms/wow-forever-live/normal/realm.env]
     options: { disableNameSuffixHash: true }
   - name: overrides
     files:
-      - bnetserver.conf.example=../../realms/forever/normal/overrides/bnetserver.conf.example
+      - bnetserver.conf.example=../../realms/wow-forever-live/normal/overrides/bnetserver.conf.example
     options: { disableNameSuffixHash: true }
 patches:
   # the login's address, the one every launcher is built with; the realms have their groups' own (SITE_REALM_*_ADDRESS)

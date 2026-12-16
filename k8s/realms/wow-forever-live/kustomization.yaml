@@ -1,12 +1,12 @@
-# The ptr realms' namespace and what they share: the namespace, the game data volume and its sync Job, the game
+# The forever realms' namespace and what they share: the namespace, the game data volume and its sync Job, the game
 # NLB with one world port per ruleset, and the website's rights here. Each realm is a kustomization below it
-# (k8s/realms/ptr/<ruleset>). Render and apply through the Makefile: make realm-diff REALM=ptr, make apply.
+# (k8s/realms/wow-forever-live/<ruleset>). Render and apply through the Makefile: make realm-diff REALM=wow-forever-live, make apply.
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
-namespace: realm-ptr
-# every object and pod, for filtering (kubectl get pods -A -l forever.game/group=ptr)
+namespace: wow-forever-live
+# every object and pod, for filtering (kubectl get pods -A -l forever.game/group=forever)
 labels:
-  - pairs: { app.kubernetes.io/part-of: forever, app.kubernetes.io/component: game-data, forever.game/group: ptr }
+  - pairs: { app.kubernetes.io/part-of: forever, app.kubernetes.io/component: game-data, forever.game/group: wow-forever-live }
     includeTemplates: true
 resources:
   - namespace.yaml
