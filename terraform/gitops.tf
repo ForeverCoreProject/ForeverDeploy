@@ -55,10 +55,10 @@ resource "helm_release" "cert_manager" {
   wait             = true
 
   values = [jsonencode({
-    crds = { enabled = true }
-    # Fargate has no host network; the webhook's default port is fine on a pod IP
-    resources       = local.small
-    webhook         = { resources = local.small }
+    crds      = { enabled = true }
+    resources = local.small
+    # not the default 10250: on Fargate a pod shares its address with the kubelet, which has that port
+    webhook         = { resources = local.small, securePort = 10260 }
     cainjector      = { resources = local.small }
     startupapicheck = { resources = local.small }
   })]
@@ -88,6 +88,8 @@ resource "helm_release" "argocd" {
     notifications  = { enabled = false }
     configs = {
       params = { "server.insecure" = true }
+      # the site repo's overlays read this repo's files outside their own folder (versions.env, realms/)
+      cm = { "kustomize.buildOptions" = "--load-restrictor LoadRestrictionsNone" }
     }
   })]
 

@@ -70,31 +70,72 @@ not take it out of the history.
 
 ## Deploying with Argo CD and Kargo
 
-**Planned; the Terraform is ready and off.** Today a deploy is `make …-apply` from your machine. The aim is that the
-cluster deploys itself from git:
+Instead of `make …-apply` from your machine, the cluster can deploy itself from git:
 
-- **Argo CD** keeps the cluster equal to the repo: a merged change is applied, and a hand edit in the cluster is put back.
-- **Kargo** moves a set of versions that belong together (a **freight**: world server, bot bridge and login server of one
-  ForeverCore release) through **stages**, from a test cluster to the PTR to live. It finds new images in the registry
-  (**warehouses**), and a **promotion** commits the new versions to git, which Argo CD then applies.
-- **Forever Control** is the front end: it shows the freight and the stages, and promotes. A promotion to live is never
-  automatic: the app checks who is online first and can count down in the game.
+- **Argo CD** applies what your site repo says. It never syncs on its own: a sync restarts servers, so it happens when a
+  promotion asks for one or when you press Sync.
+- **Kargo** finds each new server build in your registry and makes it a **freight**: the world server and the bot bridge
+  at one version. A build is a freight only once both images exist, so a half-pushed build never goes out. A **promotion**
+  commits the freight's versions to your site repo and has Argo CD sync the apps it changed.
+- **Stages:** `ptr`, the realm groups whose name ends in `-ptr`, gets every new freight by itself. `live`, every other
+  realm group plus the login, takes only freight that has passed `ptr`, and only when someone promotes it. Without a
+  `-ptr` group, `live` takes freight straight from the registry, still only by hand.
+- **Forever Control** will be the front end: the freight and the stages, and a promotion to live after checking who is online.
 
-Both run on **Fargate**, in namespaces of their own, so they take no room on the game nodes; cert-manager too, because Kargo's
-admission webhooks need a certificate. Turn it on with `enable_gitops = true` in `terraform.tfvars`, then `make tf-plan` and
-`make tf-apply` (`terraform/gitops.tf`).
+What changes, and who changes it:
 
-Things to know before you do:
+| Change | How it goes out |
+|---|---|
+| A server build | Kargo: automatic to the PTR, a promotion to live |
+| Anything in this repo (a realm, its settings, the website or launcher version, a new realm group) | merge it here, then `make gitops` and commit the site repo; then Sync in Argo CD |
+| A value in `site.env` | the same: `make gitops`, commit, Sync |
 
-- Argo CD reads only git, so your site has to be in a private repo (above), and Argo CD needs read access to it: a
-  GitHub deploy key, added as a repository Secret in the `argocd` namespace.
-- Fargate cannot use EKS Pod Identity, so Kargo reads the registry through an IRSA role (`terraform/gitops.tf` makes it).
-- ForeverCore's versions are release candidates (`v0.1.43-rc.5`). A warehouse's `>=0.0.0` skips those: its constraint has to
-  allow prereleases.
-- Fargate makes a VM per pod, sized from the pod's requests plus 256Mi and rounded up, so every container states its
-  requests; the three together cost tens of dollars a month.
+`make gitops SITE_DIR=<your site repo>` writes `gitops/` there:
+
+- `gitops/ForeverDeploy`: this repo at a pushed commit (`GITOPS_REF`, default `origin/main`), as a git submodule that Argo
+  CD checks out with your site.
+- `gitops/apps/<app>/kustomization.yaml`: one per Argo CD application (the login, the website, the bots, each realm group and
+  each realm). Each is this repo's kustomization plus your `site.env` values. A value is a patch that first checks the
+  field still holds its `SITE_*` token, so after a change here a patch that no longer fits fails the sync instead of
+  writing to the wrong field. Server versions Kargo has promoted are kept; everything else is written again.
+- `gitops/argocd.yaml` and `gitops/kargo.yaml`: the applications and the Kargo project, warehouse and stages.
+
+It then renders every app and compares it with `make render` for the same commit and site (`make gitops-check` does only
+that). The game data Job is left out: run it with `make realm-jobs`, as today.
+
+### Turning it on
+
+1. Your site in a private repo (above).
+2. `enable_gitops = true` in `terraform.tfvars`, then `make tf-plan` and `make tf-apply` (`terraform/gitops.tf`). It
+   puts Argo CD, Kargo and cert-manager on **Fargate**, in namespaces of their own, so they take no room on the game
+   nodes. Kargo reads your registry through an IRSA role, as Fargate has no Pod Identity.
+3. A GitHub **fine-grained token** for the site repo only, with *Contents: read and write*. Kargo pushes promotions with it
+   and Argo CD reads with it. Use HTTPS: Kargo drops SSH URLs in 1.13. Put it in both namespaces:
+   ```sh
+   url=https://github.com/<you>/<Name>Site.git
+   kubectl create namespace forever && kubectl label namespace forever kargo.akuity.io/project=true
+   for ns in argocd forever; do kubectl -n $ns create secret generic site-repo --from-literal=type=git \
+     --from-literal=url=$url --from-literal=repoURL=$url --from-literal=username=git --from-literal=password=<token>; done
+   kubectl -n argocd label secret site-repo argocd.argoproj.io/secret-type=repository
+   kubectl -n forever label secret site-repo kargo.akuity.io/cred-type=git
+   ```
+4. `make gitops SITE_DIR=<your site repo>`, commit and push the site repo, then
+   `kubectl apply -f gitops/argocd.yaml -f gitops/kargo.yaml` from it.
+5. The hand-made Secrets as before ("Your site"), then Sync in this order: `login`, each realm group (`wow-forever-live`),
+   then the realms, the website and the bots. Then `make secrets-copy` and `make realm-jobs REALM=<group>` for the game data.
+
+Things to know:
+
+- A sync puts back what the website's admin pages changed in the cluster (a realm's `worldserver.conf`, the bots' model,
+  the news), as `make apply` does. Argo CD shows such an app as out of sync; `make realm-pull` copies the edits into this
+  repo first.
+- A stopped world server stays stopped through a sync: the apps leave a Deployment's replica count alone.
+- The login moves with `live`, so the PTR runs a newer world server against the live login for a while. That is fine
+  until a release changes the login database: hold such a release on the PTR until it goes live.
 - Nothing has a public address: `kubectl port-forward -n argocd svc/argocd-server 8080:80` and `kubectl port-forward -n kargo
   svc/kargo-api 8081:80` open their web pages. Kargo's admin password is `terraform output -raw kargo_admin_password`.
+- Fargate makes a VM per pod, sized from the pod's requests plus 256Mi and rounded up, so every container states its
+  requests; the three together cost tens of dollars a month.
 
 ## Everyday use
 

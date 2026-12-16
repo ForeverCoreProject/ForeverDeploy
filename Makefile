@@ -21,6 +21,8 @@
 #   make tf-plan         terraform (AWS_PROFILE is set for you)
 #   make compose-config  the realm as compose services, fully resolved
 #   make kc-dry-run      the realm through kind-compose onto EKS, server-side dry run (KC_TARGET=local: this machine)
+#   make gitops          write what Argo CD and Kargo read into your site repo (SITE_DIR), then check it against make render
+#   make gitops-check    only the check
 #   make app             Forever Control (app/): realms, deploys and accounts in a window, for server administrators
 #   make local-up        the realm on an EKS-shaped kind cluster on this machine (local/kind-eks.yml)
 
@@ -83,6 +85,19 @@ build/site.sed: $(SITE) FORCE
 
 .PHONY: FORCE
 FORCE:
+
+# Argo CD and Kargo (README, "Deploying with Argo CD and Kargo"): SITE_DIR must be your private site repo. GITOPS_REF: the
+# commit of this repo it deploys (pushed; default origin/main).
+GITOPS_REF ?= origin/main
+.PHONY: gitops gitops-check
+gitops:
+	@git fetch -q origin
+	@python3 tools/gitops.py write --site $(SITE_DIR) --ref $(GITOPS_REF)
+	@python3 tools/gitops.py check --site $(SITE_DIR)
+	@git -C $(SITE_DIR) status --short gitops .gitmodules
+
+gitops-check:
+	@python3 tools/gitops.py check --site $(SITE_DIR)
 
 .PHONY: site-env
 site-env: build/site.sed
