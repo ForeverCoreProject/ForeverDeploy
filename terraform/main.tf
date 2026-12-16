@@ -85,6 +85,9 @@ module "eks" {
     }
   }
 
+  # Argo CD, Kargo and cert-manager on Fargate (gitops.tf): off the game nodes, which are full
+  fargate_profiles = var.enable_gitops ? local.gitops_fargate_profiles : {}
+
   eks_managed_node_groups = {
     default = {
       ami_type       = var.node_ami_type

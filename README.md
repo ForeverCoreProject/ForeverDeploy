@@ -50,6 +50,52 @@ k8s, compose or kind-compose replaces them from `site.env` and stops with "site.
 set, so a placeholder never reaches the cluster. To start a new deployment: copy the templates, `make tf-init`,
 `make tf-apply`, then fill `site.env` from `terraform output`.
 
+### Keeping your site in a private repo
+
+Your site can live in a git repository of its own instead of a home folder: one place to change it, a history of every
+change, and the only way Argo CD can read it (see "Deploying with Argo CD and Kargo"). Make it **private**, because it names
+your account, registry and addresses, and keep `secrets.env` out of it:
+
+```sh
+gh repo create <you>/<Name>Site --private
+git clone git@github.com:<you>/<Name>Site.git && cd <Name>Site
+cp ~/.config/forever/eks/{site.env,terraform.tfvars,backend.hcl} .
+printf 'secrets.env\n*.secret.env\n*.tfstate*\n' > .gitignore
+git add -A && git commit -m "site settings" && git push
+```
+
+The Makefile takes it with `SITE_DIR`, and the passwords from where they were: `make diff SITE_DIR=~/<path>/<Name>Site
+SECRETS=~/.config/forever/eks/secrets.env`. A password committed by mistake is a password to change; deleting the file does
+not take it out of the history.
+
+## Deploying with Argo CD and Kargo
+
+**Planned; the Terraform is ready and off.** Today a deploy is `make …-apply` from your machine. The aim is that the
+cluster deploys itself from git:
+
+- **Argo CD** keeps the cluster equal to the repo: a merged change is applied, and a hand edit in the cluster is put back.
+- **Kargo** moves a set of versions that belong together (a **freight**: world server, bot bridge and login server of one
+  ForeverCore release) through **stages**, from a test cluster to the PTR to live. It finds new images in the registry
+  (**warehouses**), and a **promotion** commits the new versions to git, which Argo CD then applies.
+- **Forever Control** is the front end: it shows the freight and the stages, and promotes. A promotion to live is never
+  automatic: the app checks who is online first and can count down in the game.
+
+Both run on **Fargate**, in namespaces of their own, so they take no room on the game nodes; cert-manager too, because Kargo's
+admission webhooks need a certificate. Turn it on with `enable_gitops = true` in `terraform.tfvars`, then `make tf-plan` and
+`make tf-apply` (`terraform/gitops.tf`).
+
+Things to know before you do:
+
+- Argo CD reads only git, so your site has to be in a private repo (above), and Argo CD needs read access to it: a
+  GitHub deploy key, added as a repository Secret in the `argocd` namespace.
+- Fargate cannot use EKS Pod Identity, so Kargo reads the registry through an IRSA role (`terraform/gitops.tf` makes it).
+- ForeverCore's versions are release candidates (`v0.1.43-rc.5`). A warehouse's `>=0.0.0` skips those: its constraint has to
+  allow prereleases.
+- Fargate makes a VM per pod, sized from the pod's requests plus 256Mi and rounded up, so every container states its
+  requests; the three together cost tens of dollars a month.
+- Nothing has a public address: `kubectl port-forward -n argocd svc/argocd-server 8080:80` and `kubectl port-forward -n kargo
+  svc/kargo-api 8081:80` open their web pages. Kargo's admin password is `terraform output -raw kargo_admin_password`.
+
 ## Everyday use
 
 ```sh
