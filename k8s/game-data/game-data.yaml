@@ -18,8 +18,9 @@ metadata:
 ---
 # "aws s3 sync" copies only files that are missing or whose size/time changed, so a re-run with nothing new is a
 # listing. To pick up new data: upload it, then
-#   kubectl -n forever delete job game-data-sync --ignore-not-found && kubectl apply -k k8s/overlays/eks
-#   kubectl -n forever rollout restart deploy/worldserver
+#   make realm-jobs REALM=<group>, then restart the group's world servers
+# Once it has finished, the Job and its pod are gone a minute later (world servers wait for its marker file, not for it).
+# That includes a sync that failed every retry: its log goes too, and the world servers stay in wait-for-data.
 # It runs on worldserver's node (required pod affinity): the volume is ReadWriteOnce, which several pods may share only
 # on one node, and worldserver's wait-for-data init container holds it there until the marker below exists.
 apiVersion: batch/v1
@@ -28,7 +29,7 @@ metadata:
   name: game-data-sync
 spec:
   backoffLimit: 4
-  ttlSecondsAfterFinished: 3600
+  ttlSecondsAfterFinished: 60
   template:
     spec:
       serviceAccountName: game-data-sync
