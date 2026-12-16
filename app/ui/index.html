@@ -33,7 +33,8 @@
       <div class="panel">
         <header class="head">
           <div><h2>Realms</h2><p class="muted" id="realms-players"></p></div>
-          <button class="btn small" type="button" id="realms-refresh">Refresh</button>
+          <div class="do"><button class="btn small" type="button" id="realm-new" hidden>Add realm…</button>
+          <button class="btn small" type="button" id="realms-refresh">Refresh</button></div>
         </header>
         <p class="error" id="realms-error" hidden></p>
         <div class="rows" id="realms-list"></div>
@@ -44,7 +45,8 @@
       <div class="panel">
         <header class="head">
           <div><h2>Deploy</h2><p class="muted" id="checkout"></p></div>
-          <button class="btn small" type="button" id="choose-repo">Choose checkout…</button>
+          <div class="do"><button class="btn small" type="button" id="update-checkout">Update checkout</button>
+          <button class="btn small" type="button" id="choose-repo">Choose checkout…</button></div>
         </header>
         <p class="error" id="deploy-error" hidden></p>
         <div class="notice" id="blockers" hidden></div>
@@ -75,6 +77,35 @@
       </div>
     </section>
   </main>
+  <dialog id="adding">
+    <form id="add-form">
+      <h2>Add realm</h2>
+      <p class="muted">A ruleset in an existing group. This opens a pull request; nothing is deployed yet.</p>
+      <div class="two">
+        <label>Group<select id="add-group"></select></label>
+        <label>Type<select id="add-kind"><option value="pve">Normal</option><option value="pvp">PvP</option><option value="rp">Roleplay</option><option value="rppvp">Roleplay PvP</option></select></label>
+        <label>Name players see<input type="text" id="add-name" required maxlength="32" autocomplete="off"></label>
+        <label>Short name (small letters)<input type="text" id="add-ruleset" required maxlength="15" pattern="[a-z][a-z0-9]*" autocomplete="off" spellcheck="false"></label>
+        <label>Copy settings and version from<select id="add-source"></select></label>
+        <label>Who sees it<select id="add-open"><option value="">Administrators only</option><option value="1">Every player</option></select></label>
+      </div>
+      <p class="error" id="add-error" hidden></p>
+      <p class="notice" id="add-room" hidden></p>
+      <p class="small muted" id="add-plan"></p>
+      <div class="do end"><button class="btn" type="button" data-close>Cancel</button><button class="btn primary" type="submit" id="add-go">Check</button></div>
+    </form>
+  </dialog>
+
+  <dialog id="typing">
+    <form id="type-form">
+      <h2 id="type-title"></h2>
+      <p id="type-text"></p>
+      <label><span>Type <code id="type-word"></code> to go on</span><input type="text" id="typed" autocomplete="off" spellcheck="false"></label>
+      <p class="error" id="type-error" hidden></p>
+      <div class="do end"><button class="btn" type="button" data-close>Cancel</button><button class="btn danger" type="submit" id="type-go" disabled></button></div>
+    </form>
+  </dialog>
+
   <div class="toast" id="toast" role="status" hidden></div>
   <script src="app.js"></script>
 </body>

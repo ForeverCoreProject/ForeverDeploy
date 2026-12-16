@@ -6,3 +6,4 @@ build/
 # secrets never live here: ~/.config/forever/eks/secrets.env
 secrets.env
 *.secret.env
+__pycache__/

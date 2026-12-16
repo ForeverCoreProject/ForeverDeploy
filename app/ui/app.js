@@ -76,22 +76,148 @@ async function loadRealms() {
   $('realms-players').textContent = r.players && managed
     ? `${managed.title}: ${r.players.length ? `${r.players.length} online (${r.players.join(', ')})` : 'no players online'}, ${r.botsOnline} bots`
     : 'Who is online is not known here.';
-  $('realms-list').replaceChildren(...r.workloads.map(realmRow));
+  groups = r.groups;
+  $('realm-new').hidden = !Object.keys(groups).length;
+  $('realms-list').replaceChildren(...r.missing.map(missingRow), ...r.workloads.map((w) => realmRow(w, r.gone)));
   if (!r.workloads.length) showError('realms-error', 'Nothing of the server runs in this cluster.');
 }
 
-function realmRow(w) {
+function rowButton(text, run) {
+  const b = el('button', { className: 'btn small', type: 'button', textContent: text });
+  b.addEventListener('click', () => run(b));
+  return b;
+}
+
+function row(state, title, facts, ...buttons) {
+  return el('div', { className: 'item' }, el('span', { className: `dot ${state}` }),
+    el('div', { className: 'what' }, el('strong', { textContent: title }), el('span', { textContent: facts, title: facts })),
+    el('div', { className: 'do' }, ...buttons));
+}
+
+// in the checkout, not in this cluster: its databases first, then two ordinary deploys
+function missingRow(r) {
+  return row('', r.name, `not deployed here · ${r.id} · ${r.version}`,
+    rowButton('Create databases', (b) => working(b, 'Creating…', 'realms-error', async () => {
+      if (!await ask(`Create the databases of ${r.name} on ${where()}? Databases that exist are left as they are.`, { title: 'Forever Control' })) return;
+      await invoke('ruleset_databases', { realm: r.id });
+      toast(`The databases are there. Now deploy ${r.namespace}, then ${r.name}.`);
+    })),
+    rowButton('Deploy…', () => show('deploy')));
+}
+
+function realmRow(w, gone) {
   const facts = [w.state, w.version, `${w.namespace}/${w.name}`];
   if (w.since && w.state !== 'stopped') facts.push(`up ${ago(w.since)}`);
   if (w.restarts) facts.push(`${w.restarts} restarts`);
   const buttons = (w.state === 'stopped' ? ['start'] : ['restart', 'stop']).map((action) => {
-    const b = el('button', { className: 'btn small', type: 'button', textContent: action[0].toUpperCase() + action.slice(1) });
-    b.addEventListener('click', () => act(b, w, action));
-    return b;
+    return rowButton(action[0].toUpperCase() + action.slice(1), (b) => act(b, w, action));
   });
-  return el('div', { className: 'item' }, el('span', { className: `dot ${w.state}` }),
-    el('div', { className: 'what' }, el('strong', { textContent: w.title }), el('span', { textContent: facts.join(' · '), title: facts.join(' · ') })),
-    el('div', { className: 'do' }, ...buttons));
+  const left = gone.find((id) => id === `${w.namespace}/${w.name.replace(/^world-/, '')}`);
+  if (left) {
+    facts.unshift('no longer in the checkout');
+    buttons.push(rowButton('Delete from cluster…', () => retire(left)));
+  } else if (w.role === 'world' && w.realm.includes('/')) {
+    buttons.push(rowButton('Remove…', () => removeRealm(w)));
+  }
+  return row(w.state, w.title, facts.join(' · '), ...buttons);
+}
+
+// ---- adding and removing a realm
+
+let groups = {};
+let planned = null;   // the wish the plan on screen is for
+
+for (const b of document.querySelectorAll('[data-close]')) b.addEventListener('click', () => b.closest('dialog').close());
+
+function fillSources() {
+  $('add-source').replaceChildren(...groups[$('add-group').value].map((r) => el('option', { value: r, textContent: r })));
+}
+
+// what was checked no longer holds once a field changes
+function unplan() {
+  planned = null;
+  $('add-go').textContent = 'Check';
+  $('add-plan').textContent = '';
+  $('add-room').hidden = true;
+  showError('add-error', null);
+}
+
+$('realm-new').addEventListener('click', () => {
+  $('add-form').reset();
+  $('add-group').replaceChildren(...Object.keys(groups).map((g) => el('option', { value: g, textContent: g })));
+  fillSources();
+  unplan();
+  $('adding').showModal();
+});
+$('add-group').addEventListener('change', fillSources);
+$('add-form').addEventListener('input', unplan);
+
+$('add-form').addEventListener('submit', (ev) => {
+  ev.preventDefault();
+  const wish = planned || {
+    group: $('add-group').value, ruleset: $('add-ruleset').value, kind: $('add-kind').value, name: $('add-name').value.trim(),
+    source: $('add-source').value, open: !!$('add-open').value,
+  };
+  working($('add-go'), planned ? 'Opening…' : 'Checking…', 'add-error', async () => {
+    if (planned) {
+      await invoke('ruleset_add', { wish });
+      $('adding').close();
+      toast('The pull request is open. Merge it, then update the checkout on Deploy.');
+      return;
+    }
+    const p = await invoke('ruleset_plan', { wish });
+    planned = wish;
+    $('add-plan').textContent = `Realm ${p.id}, port ${p.port}, version ${p.version}, databases ${p.characters} and ${p.playerbot}.`;
+    $('add-room').textContent = p.room;
+    $('add-room').hidden = !p.room;
+  }).then(() => { $('add-go').textContent = planned ? 'Open pull request' : 'Check'; });
+});
+
+let typing = null;   // what the open question does once its word is typed
+
+function askTyped(title, text, word, button, run) {
+  $('type-title').textContent = title;
+  $('type-text').textContent = text;
+  $('type-word').textContent = word;
+  $('type-go').textContent = button;
+  $('type-go').disabled = true;
+  $('typed').value = '';
+  showError('type-error', null);
+  typing = { word, run };
+  $('typing').showModal();
+}
+
+$('typed').addEventListener('input', () => { $('type-go').disabled = $('typed').value.trim() !== typing.word; });
+$('type-form').addEventListener('submit', (ev) => {
+  ev.preventDefault();
+  if ($('type-go').disabled) return;
+  working($('type-go'), 'Working…', 'type-error', async () => {
+    const said = await typing.run($('typed').value);
+    if (!said) return;
+    $('typing').close();
+    toast(said);
+    await loadRealms();
+  });
+});
+
+function removeRealm(w) {
+  askTyped(`Remove ${w.title}`, 'This opens a pull request that takes the realm out of the repo. It keeps running until that is merged and you delete it from the cluster.',
+    w.realm, 'Open pull request', async (typed) => {
+      await invoke('ruleset_remove', { realm: w.realm, typed });
+      return 'The pull request is open. Merge it, then update the checkout on Deploy.';
+    });
+}
+
+function retire(realm) {
+  askTyped(`Delete ${realm} from ${where()}`, 'This stops its world server, takes it off the realm list and deletes its settings and bot chat data. Its characters stay in their databases.',
+    realm, 'Delete', async (typed) => {
+      let out = await invoke('ruleset_retire', { realm, typed, force: false });
+      if (out.confirm) {
+        if (!await ask(`${out.confirm}\n\nDelete anyway?`, { title: realm, kind: 'warning' })) return null;
+        out = await invoke('ruleset_retire', { realm, typed, force: true });
+      }
+      return `${realm} is deleted. Check that it is gone from the launcher.`;
+    });
 }
 
 const EFFECT = {
@@ -199,6 +325,11 @@ listen('deploy-line', ({ payload }) => {
   $('diff').append(`${payload}\n`);
   $('diff').scrollTop = $('diff').scrollHeight;
 });
+
+$('update-checkout').addEventListener('click', () => working($('update-checkout'), 'Updating…', 'deploy-error', async () => {
+  await invoke('update_checkout');
+  await loadDeploy();
+}));
 
 $('choose-repo').addEventListener('click', async () => {
   const repo = await open({ directory: true, title: 'Your ForeverDeploy checkout' });
