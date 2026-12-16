@@ -11,6 +11,8 @@ services:
       REALM_SECURITY: ${REALM_SECURITY:-}
       AUTH_DB_HOST: ${AUTH_DB_HOST:?set AUTH_DB_HOST in local/local.env}
       AUTH_DB_PORT: ${AUTH_DB_PORT:-3306}
+      CHARACTERS_DB: ${CHARACTERS_DB:?set CHARACTERS_DB in local/login-live.env}
+      PLAYERBOT_DB: ${PLAYERBOT_DB:?set PLAYERBOT_DB in local/login-live.env}
 
   bnetserver:
     profiles: [own-login]

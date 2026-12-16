@@ -372,9 +372,13 @@ local-data: build/kind-eks.yml
 # The databases and the trinity user on the RDS stand-ins: the same Job as on RDS (k8s/jobs/rds-init.yaml), and once more
 # for the test realm's own server with LOCAL_LOGIN=own
 local-db: build/site.sed
-	@$(LOCAL_KUBECTL) delete job rds-init rds-init-test --ignore-not-found >/dev/null
+	@$(LOCAL_KUBECTL) delete job rds-init rds-init-test rds-init-live --ignore-not-found >/dev/null
 	@$(SUBST) k8s/jobs/rds-init.yaml | $(NO_TOKENS) | $(LOCAL_KUBECTL) apply -f - >/dev/null
 	@$(LOCAL_KUBECTL) wait --for=condition=complete job/rds-init --timeout=180s
+	@[ "$(LOCAL_LOGIN)" = own ] || { \
+	  sed -E -e 's/name: rds-init,/name: rds-init-live,/' -e 's/(EXISTS|ON) (characters|playerbot)([ .])/\1 \2_live\3/' k8s/jobs/rds-init.yaml | \
+	    $(SUBST) | $(NO_TOKENS) | $(LOCAL_KUBECTL) apply -f - >/dev/null; \
+	  $(LOCAL_KUBECTL) wait --for=condition=complete job/rds-init-live --timeout=180s; }
 	@[ "$(LOCAL_LOGIN)" = live ] || { \
 	  h=$$(sed -n 's/^TEST_DB_HOST=//p' local/login-own.env) yq '.metadata.name = "rds-init-test" | (.spec.template.spec.containers[0].env[] | select(.name == "DB_HOST") | .value) = strenv(h)' \
 	    k8s/jobs/rds-init.yaml | $(LOCAL_KUBECTL) apply -f - >/dev/null; \
