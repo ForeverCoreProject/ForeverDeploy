@@ -8,7 +8,7 @@
 #   make realm-jobs      a realm group's one-shot Jobs (REALM=wow-forever-live: game-data-sync)
 #   make realm-pull      copy settings edited in the cluster (admin API, Bots tab, news) back into the repo
 #   SERVER_TAG=<tag>     with CONTEXT=kind-forever: try a server build (every world server and bnetserver at <tag>)
-#   make secrets-copy    the realms' Secret (forever-secrets) from the namespace forever into each realm namespace
+#   make secrets-copy    the realms' Secret (forever-secrets) from the namespace wow-forever-login into each realm namespace
 #   make web-diff        the website only
 #   make web-apply
 #   make login-diff      the central login's shared parts (k8s/login: the way in for realms outside the cluster)
@@ -26,8 +26,9 @@
 SHELL        := /bin/bash
 .SHELLFLAGS  := -eu -o pipefail -c
 CONTEXT      ?= forever
-NAMESPACE    ?= forever
-REALM        ?= forever/normal
+# the login's namespace: bnetserver, the website, the login database tunnel (k8s/login, k8s/web)
+NAMESPACE    ?= wow-forever-login
+REALM        ?= wow-forever-live/normal
 FLAVOR       := $(shell sed -n 's/^FLAVOR=//p' realms/$(REALM)/realm.env 2>/dev/null)
 # Your site: the account-specific values (site.env), the passwords (secrets.env) and terraform's backend and
 # variables (backend.hcl, terraform.tfvars), all outside git. Templates: *.example in this repo (README, "Your site").
@@ -99,6 +100,14 @@ render: build/site.sed
 	@$(RENDER) k8s/bots > build/bots.yaml; echo build/bots.yaml
 	@$(SUBST) k8s/jobs/rds-init.yaml | $(NO_TOKENS) > build/rds-init.yaml; echo build/rds-init.yaml
 
+# kubectl diff against the login's namespace, or the list of what an apply creates while that does not exist yet
+define diff_or_list
+if kubectl --context $(CONTEXT) get namespace $(NAMESPACE) >/dev/null 2>&1; then \
+	  $(RENDER) $(1) | $(KUBECTL) diff -f - || [ $$? -eq 1 ]; \
+	else echo "namespace $(NAMESPACE) does not exist yet; an apply creates all of:"; \
+	  $(RENDER) $(1) | yq '"  " + .kind + " " + .metadata.name' | grep -v '^---$$'; fi
+endef
+
 diff: login-diff bots-diff
 	@for r in $(GROUPS) $(REALMS); do $(MAKE) --no-print-directory realm-diff REALM=$$r; done
 	@$(MAKE) --no-print-directory web-diff
@@ -132,7 +141,7 @@ realm-jobs: build/site.sed
 	@for j in $$(yq '.metadata.name' build/jobs.yaml | grep -v '^---$$'); do $(RKUBECTL) -n $(REALM_GROUP) delete job "$$j" --ignore-not-found; done
 	@$(RKUBECTL) apply -f build/jobs.yaml
 
-# The realms' database password: created by hand in the namespace forever (README, "Your site"), copied from there
+# The realms' database password: created by hand in the namespace wow-forever-login (README, "Your site"), copied from there
 secrets-copy:
 	@for g in $(GROUPS); do \
 	  $(KUBECTL) get secret forever-secrets -o json | jq '{apiVersion, kind, type, data, metadata: {name: .metadata.name}}' | \
@@ -148,7 +157,7 @@ realm-pull:
 # --- website ---------------------------------------------------------------------------------------------------------
 web-diff: build/site.sed
 	@echo "== website"
-	@$(RENDER) k8s/web | $(KUBECTL) diff -f - || [ $$? -eq 1 ]
+	@$(call diff_or_list,k8s/web)
 
 web-apply: build/site.sed
 	@[ -n "$${CONFIRMED:-}" ] || { $(MAKE) --no-print-directory web-diff; read -r -p "Apply the website? [y/N] " a; [ "$$a" = y ]; }
@@ -158,7 +167,7 @@ web-apply: build/site.sed
 # What every realm on the login shares, wherever it runs (k8s/login). Applying it restarts no realm.
 login-diff: build/site.sed
 	@echo "== login"
-	@$(RENDER) k8s/login | $(KUBECTL) diff -f - || [ $$? -eq 1 ]
+	@$(call diff_or_list,k8s/login)
 
 login-apply: build/site.sed
 	@[ -n "$${CONFIRMED:-}" ] || { $(MAKE) --no-print-directory login-diff; read -r -p "Apply the login's shared parts? [y/N] " a; [ "$$a" = y ]; }
@@ -181,20 +190,22 @@ bots-apply: build/site.sed
 # One-time move of bot-chat from the forever namespace to bots (README, "The bots' namespace"). The GPU node has one
 # GPU, so the old Ollama stops first; the bots fall back to their built-in lines until the new one has the model
 # (a few minutes: the model is downloaded again). No world server restarts. Then the old one's Job and volume go.
+# the old namespace, where the live bot-chat and world server are until the realms move
+OLD_KUBECTL  := kubectl --context $(CONTEXT) -n forever
 bots-move: build/site.sed
 	@$(MAKE) --no-print-directory bots-diff
 	@read -r -p "Move bot-chat from forever to bots on $(CONTEXT)? [y/N] " a; [ "$$a" = y ]
-	$(KUBECTL) scale deployment bot-chat --replicas=0
+	$(OLD_KUBECTL) scale deployment bot-chat --replicas=0
 	$(MAKE) --no-print-directory bots-apply CONFIRMED=1
 	$(BOTS_KUBECTL) rollout status deployment bot-chat --timeout=15m
 	$(MAKE) --no-print-directory bots-jobs
 	$(BOTS_KUBECTL) wait --for=condition=complete job/bot-chat-pull --timeout=30m
 	@# a Service cannot change from ClusterIP to ExternalName in place
-	$(KUBECTL) delete service bot-chat
-	$(RENDER) k8s/login | yq 'select(.kind == "Service" and .metadata.name == "bot-chat")' | $(KUBECTL) apply -f -
-	$(KUBECTL) delete deployment bot-chat --ignore-not-found
-	$(KUBECTL) delete job bot-chat-pull --ignore-not-found
-	$(KUBECTL) delete pvc bot-chat-models --ignore-not-found
+	$(OLD_KUBECTL) delete service bot-chat
+	$(RENDER) k8s/login | yq 'select(.kind == "Service" and .metadata.name == "bot-chat") | .metadata.namespace = "forever"' | $(OLD_KUBECTL) apply -f -
+	$(OLD_KUBECTL) delete deployment bot-chat --ignore-not-found
+	$(OLD_KUBECTL) delete job bot-chat-pull --ignore-not-found
+	$(OLD_KUBECTL) delete pvc bot-chat-models --ignore-not-found
 
 bots-jobs: build/site.sed
 	@mkdir -p build

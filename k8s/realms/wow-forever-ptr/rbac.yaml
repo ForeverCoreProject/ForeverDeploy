@@ -1,4 +1,4 @@
-# The website (namespace forever, ServiceAccount forever-web) runs the launcher's Server tab against this group's world
+# The website (namespace wow-forever-login, ServiceAccount forever-web) runs the launcher's Server tab against this group's world
 # servers: scale and restart them, read their pods, and merge-patch their settings (ForeverLauncher k8s/rbac.yaml).
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
@@ -19,5 +19,5 @@ rules:
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
 metadata: { name: forever-web }
-subjects: [{ kind: ServiceAccount, name: forever-web, namespace: forever }]
+subjects: [{ kind: ServiceAccount, name: forever-web, namespace: wow-forever-login }]
 roleRef: { apiGroup: rbac.authorization.k8s.io, kind: Role, name: forever-web }

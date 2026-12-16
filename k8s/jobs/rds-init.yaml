@@ -3,7 +3,7 @@ apiVersion: batch/v1
 kind: Job
 metadata:
   name: rds-init
-  namespace: forever
+  namespace: wow-forever-login
   labels: { app.kubernetes.io/part-of: forever, app.kubernetes.io/component: login }
 spec:
   backoffLimit: 3

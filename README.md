@@ -109,7 +109,7 @@ The website (`SITE_WEBSITE_URL` in your site.env) is built from ForeverLauncher'
 2. **Deploy it here**, on a branch: set `WEB_TAG` in `versions.env` **and** the `?ref=` in
    `k8s/web/kustomization.yaml` to that same `vX.Y.Z` (the manifests and the image must match).
    `make web-diff` should show the image (plus any manifest change in that release); open and merge the pull request,
-   then from `main`: `make web-apply` and `kubectl --context forever -n forever rollout status deploy/web`.
+   then from `main`: `make web-apply` and `kubectl --context forever -n wow-forever-login rollout status deploy/web`.
 3. **A fix that cannot wait for a release:** every ForeverLauncher `main` commit is also pushed as
    `forever-web:<short SHA>`. Pin `WEB_TAG` to that short SHA and the `?ref=` to the full SHA of the same commit, and
    go back to a version at the next release.
@@ -194,6 +194,17 @@ addons and news serve every realm.
 
 Needs a server image with the central login (ForeverCore `AUTH_DB_HOST`, `REALM_SECURITY`); an older image ignores
 those settings and runs the local realm against the local auth database, as before.
+
+## Namespaces
+
+| Namespace | Holds |
+|---|---|
+| `wow-forever-login` | the central login: bnetserver, its NLB, the website, `login-db-tunnel` (`k8s/login`, `k8s/web`) |
+| `wow-forever-live`, `wow-forever-ptr` | a realm group: its world servers (`world-<ruleset>`), their NLB and the game data (`k8s/realms/<group>`) |
+| `bots` | the bots' chat model (`k8s/bots`) |
+
+The hand-made Secrets (`forever-secrets`, `forever-certs`, `forever-web-secrets`) live in `wow-forever-login`;
+`make secrets-copy` puts the realms' one in each realm group.
 
 ## The bots' namespace
 

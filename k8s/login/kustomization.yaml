@@ -1,15 +1,16 @@
-# The central login, in the namespace forever: bnetserver, the game NLB with the address every launcher is built with
+# The central login, in the namespace wow-forever-login: bnetserver, the game NLB with the address every launcher is built with
 # (the login's ports and the website's news), and the way in for realms outside this cluster (login-db-tunnel). The
 # website (k8s/web) is in the same namespace. The realms are in their groups' namespaces (k8s/realms/<group>).
 # Render and apply through the Makefile: make login-diff, make login-apply.
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
-namespace: forever
+namespace: wow-forever-login
 # every object and pod, for filtering (kubectl get pods -A -l app.kubernetes.io/part-of=forever)
 labels:
   - pairs: { app.kubernetes.io/part-of: forever, app.kubernetes.io/component: login }
     includeTemplates: true
 resources:
+  - namespace.yaml
   - bnetserver.yaml
   - game-lb.yaml
   - login-db-tunnel.yaml

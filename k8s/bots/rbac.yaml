@@ -1,4 +1,4 @@
-# The website (namespace forever, ServiceAccount forever-web) manages the bots' chat model from the launcher's Bots tab:
+# The website (namespace wow-forever-login, ServiceAccount forever-web) manages the bots' chat model from the launcher's Bots tab:
 # the same rights over bot-chat and llama-gpu as its own Role gives it there (ForeverLauncher k8s/rbac.yaml).
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
@@ -19,5 +19,5 @@ rules:
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
 metadata: { name: forever-web, namespace: bots }
-subjects: [{ kind: ServiceAccount, name: forever-web, namespace: forever }]
+subjects: [{ kind: ServiceAccount, name: forever-web, namespace: wow-forever-login }]
 roleRef: { apiGroup: rbac.authorization.k8s.io, kind: Role, name: forever-web }

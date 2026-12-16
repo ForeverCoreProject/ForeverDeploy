@@ -58,10 +58,6 @@ ecr:
 
 # terraform/data.tf data_sync_pod_identity: read-only on the bucket for game-data-sync in each realm namespace
 podIdentity:
-  - namespace: forever
-    serviceAccount: game-data-sync
-    roleArn: arn:aws:iam::000000000000:role/forever-game-data-sync
-    s3: { read: [SITE_DATA_BUCKET] }
   - namespace: wow-forever-live
     serviceAccount: game-data-sync
     roleArn: arn:aws:iam::000000000000:role/forever-game-data-sync

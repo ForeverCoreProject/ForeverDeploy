@@ -4,7 +4,7 @@
 #   make web-diff && make web-apply
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
-namespace: forever
+namespace: wow-forever-login
 # every object and pod, for filtering (kubectl get pods -A -l app.kubernetes.io/part-of=forever)
 labels:
   - pairs: { app.kubernetes.io/part-of: forever, app.kubernetes.io/component: website }
@@ -54,6 +54,34 @@ patches:
       - op: add
         path: /spec/template/spec/containers/0/env/-
         value: { name: BOTS_NAMESPACE, value: bots }
+      # the realm the website manages (sign-up over SOAP, the launcher's Server tab): the first one, in its group's
+      # namespace. REALM_* and WORLD_WORKLOAD need ForeverLauncher #45 too; an older website ignores them.
+      - op: add
+        path: /spec/template/spec/containers/0/env/-
+        value: { name: REALM_NAMESPACE, value: wow-forever-live }
+      - op: add
+        path: /spec/template/spec/containers/0/env/-
+        value: { name: WORLD_WORKLOAD, value: world-normal }
+      - op: add
+        path: /spec/template/spec/containers/0/env/-
+        value: { name: REALM_ENV_CONFIGMAP, value: forever-env-normal }
+      - op: add
+        path: /spec/template/spec/containers/0/env/-
+        value: { name: REALM_OVERRIDES_CONFIGMAP, value: overrides-normal }
+  - target: { kind: Deployment, name: web }
+    # by name: the website's manifests point SOAP_URL at a worldserver in the same namespace (WORLD_HOST too; the group's game Service has the world ports)
+    patch: |-
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata: { name: web }
+      spec:
+        template:
+          spec:
+            containers:
+              - name: web
+                env:
+                  - { name: SOAP_URL, value: "http://world-normal.wow-forever-live:7878/" }
+                  - { name: WORLD_HOST, value: game.wow-forever-live }
   - target: { kind: Deployment, name: web }
     patch: |-
       - op: add
