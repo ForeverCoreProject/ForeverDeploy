@@ -75,10 +75,12 @@ def split_image(image):
 
 
 def apps(root=ROOT):
-    """name -> its kustomization in this repo. Stubs (ENABLED=0) are left out, as `make` does."""
+    """name -> its kustomization in this repo. Stubs (ENABLED=0) and realms for a local cluster (CLUSTER=local, the LTR)
+    are left out, as `make` leaves them out on any cluster but kind-forever."""
     found = {'login': 'k8s/login', 'web': 'k8s/web', 'bots': 'k8s/bots'}
     for env in sorted(root.glob('realms/*/*/realm.env')):
-        if read_env(env).get('ENABLED') == '0':
+        settings = read_env(env)
+        if settings.get('ENABLED') == '0' or settings.get('CLUSTER') == 'local':
             continue
         group, ruleset = env.parts[-3:-1]
         found[group] = f'k8s/realms/{group}'
