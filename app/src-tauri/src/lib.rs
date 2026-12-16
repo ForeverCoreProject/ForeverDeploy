@@ -6,6 +6,7 @@
 mod auth;
 mod cluster;
 mod deploy;
+mod editor;
 mod run;
 mod site;
 mod tunnel;
@@ -16,7 +17,7 @@ use cluster::Workload;
 use serde::Serialize;
 use serde_json::Value;
 use site::{Result, Settings, Target, LIVE, LOCAL};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -228,15 +229,42 @@ struct Realms {
     /// Real players on the realm the website manages; null when nothing can say.
     players: Option<Vec<String>>,
     bots_online: u32,
+    /// Rulesets the checkout describes that this cluster does not have yet.
+    missing: Vec<site::Realm>,
+    /// REALMs of rulesets that run here and are no longer in the checkout, though their group is.
+    gone: Vec<String>,
+    /// The realm groups of the checkout, with their rulesets.
+    groups: BTreeMap<String, Vec<String>>,
+}
+
+/// The checkout's realm groups; realms of the older layout have none.
+fn groups(known: &[site::Realm]) -> BTreeMap<String, Vec<String>> {
+    let mut groups = BTreeMap::<String, Vec<String>>::new();
+    for (group, ruleset) in known.iter().filter(|r| r.enabled).filter_map(|r| r.id.split_once('/')) {
+        groups.entry(group.into()).or_default().push(ruleset.into());
+    }
+    groups
+}
+
+/// The REALM of a world server whose group the checkout has, but not the ruleset.
+fn gone(w: &Workload, known: &[site::Realm]) -> Option<String> {
+    let ruleset = w.name.strip_prefix("world-").filter(|_| w.role == "world")?;
+    let id = format!("{}/{ruleset}", w.namespace);
+    (groups(known).contains_key(&w.namespace) && !known.iter().any(|r| r.id == id)).then_some(id)
 }
 
 #[tauri::command]
 async fn realms(app: AppHandle, state: State<'_, App>) -> Result<Realms> {
     let website = admin(&app, To::Look).await?;
     let context = state.context();
-    let workloads = cluster::workloads(&context, &site::realms(&state.repo())).await?;
+    let known = site::realms(&state.repo());
+    let workloads = cluster::workloads(&context, &known).await?;
+    let here = |r: &&site::Realm| r.enabled && r.id.contains('/') && !workloads.iter().any(|w| w.namespace == r.namespace && w.name == r.workload);
+    let missing = known.iter().filter(here).cloned().collect();
+    let gone = workloads.iter().filter_map(|w| gone(w, &known)).collect();
+    let groups = groups(&known);
     let status = if context == LIVE { website.status().await.ok() } else { None };
-    Ok(Realms { workloads, bots_online: status.as_ref().map_or(0, |s| s.bots_online), players: status.map(|s| s.players) })
+    Ok(Realms { workloads, missing, gone, groups, bots_online: status.as_ref().map_or(0, |s| s.bots_online), players: status.map(|s| s.players) })
 }
 
 /// Done, or what to confirm first: send it again with `force`.
@@ -291,6 +319,83 @@ async fn act(app: AppHandle, state: State<'_, App>, action: String, namespace: S
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     run::output("kubectl", &args, None).await?;
     Ok(DONE)
+}
+
+// ---------------------------------------------------------------------------------------------------- rulesets
+
+#[tauri::command]
+async fn ruleset_plan(app: AppHandle, state: State<'_, App>, wish: editor::Wish) -> Result<Value> {
+    admin(&app, To::Look).await?;
+    let _one = state.deploying.lock().await;
+    editor::plan(&state.repo(), &state.context(), &wish).await
+}
+
+/// Opens the pull request in the browser too.
+async fn proposed(url: Result<String>) -> Result<String> {
+    let url = url?;
+    let _ = run::output("open", &[&url], None).await;
+    Ok(url)
+}
+
+#[tauri::command]
+async fn ruleset_add(app: AppHandle, state: State<'_, App>, wish: editor::Wish) -> Result<String> {
+    admin(&app, To::Change).await?;
+    let _one = state.deploying.lock().await;
+    proposed(editor::add(&state.repo(), &wish).await).await
+}
+
+#[tauri::command]
+async fn ruleset_remove(app: AppHandle, state: State<'_, App>, realm: String, typed: String) -> Result<String> {
+    admin(&app, To::Change).await?;
+    if typed.trim() != realm {
+        return Err(format!("Type {realm} to remove it."));
+    }
+    let _one = state.deploying.lock().await;
+    proposed(editor::remove(&state.repo(), &realm).await).await
+}
+
+/// The checkout, when a change to this cluster may come from it.
+async fn source(state: &App, context: &str) -> Result<PathBuf> {
+    let repo = state.repo();
+    let blockers = if context == LIVE { deploy::checkout(&repo).await?.blockers } else { Vec::new() };
+    if blockers.is_empty() { Ok(repo) } else { Err(blockers.join("\n")) }
+}
+
+#[tauri::command]
+async fn ruleset_databases(app: AppHandle, state: State<'_, App>, realm: String) -> Result<String> {
+    admin(&app, To::Change).await?;
+    let context = state.context();
+    let _one = state.deploying.lock().await;
+    editor::in_cluster(&source(&state, &context).await?, &context, "databases", &realm).await
+}
+
+/// Deletes from the cluster what a ruleset that is out of the repo left there; its databases stay.
+#[tauri::command]
+async fn ruleset_retire(app: AppHandle, state: State<'_, App>, realm: String, typed: String, force: bool) -> Result<Outcome> {
+    admin(&app, To::Change).await?;
+    if typed.trim() != realm {
+        return Err(format!("Type {realm} to delete it."));
+    }
+    let context = state.context();
+    let _one = state.deploying.lock().await;
+    let repo = source(&state, &context).await?;
+    let known = site::realms(&repo);
+    let workloads = cluster::workloads(&context, &known).await?;
+    let w = workloads.iter().find(|w| gone(w, &known).as_deref() == Some(realm.as_str())).ok_or("That realm is not one left over from a removal.")?;
+    if !force {
+        if let Some(confirm) = warning(&context, &[w], None) {
+            return Ok(Outcome { done: false, confirm: Some(confirm) });
+        }
+    }
+    editor::in_cluster(&repo, &context, "retire", &realm).await?;
+    Ok(DONE)
+}
+
+#[tauri::command]
+async fn update_checkout(app: AppHandle, state: State<'_, App>) -> Result<()> {
+    admin(&app, To::Change).await?;
+    let _one = state.deploying.lock().await;
+    editor::update(&state.repo()).await
 }
 
 // ---------------------------------------------------------------------------------------------------- deploys
@@ -405,7 +510,8 @@ pub fn run() {
             deploying: Default::default(),
         })
         .invoke_handler(tauri::generate_handler![
-            start, login, logout, show_login, set_context, set_repo, realms, act, deploys, diff, apply, accounts, set_level
+            start, login, logout, show_login, set_context, set_repo, realms, act, deploys, diff, apply, accounts, set_level,
+            ruleset_plan, ruleset_add, ruleset_remove, ruleset_databases, ruleset_retire, update_checkout
         ])
         .setup(|app| {
             // the app's window is made hidden (tauri.conf.json); without a login its page asks for the login window
@@ -449,6 +555,20 @@ mod tests {
         assert!(warning(LIVE, &[&main, &pvp], Some(nobody)).unwrap().contains("PvP"), "the website knows only its own realm");
         assert_eq!(warning(LIVE, &[&world("Forever", "stopped", true)], None), None);
         assert_eq!(warning(LOCAL, &[&pvp], None), None);
+    }
+
+    #[test]
+    fn leftovers() {
+        let realm = |id: &str| site::Realm {
+            id: id.into(), name: String::new(), kind: String::new(), enabled: true, version: String::new(), namespace: String::new(), workload: String::new(),
+        };
+        let at = |ns: &str, name: &str| Workload { namespace: ns.into(), name: name.into(), ..world("x", "running", false) };
+        let known = [realm("live/normal"), realm("classic")];
+        assert_eq!(gone(&at("live", "world-pvp"), &known).as_deref(), Some("live/pvp"));
+        assert_eq!(gone(&at("live", "world-normal"), &known), None);
+        assert_eq!(gone(&at("ptr", "world-normal"), &known), None, "a checkout without that group knows nothing about it");
+        assert_eq!(gone(&at("forever", "worldserver"), &known), None);
+        assert_eq!(groups(&known).len(), 1);
     }
 
     /// Against the real clusters, reading only: `cargo test -- --ignored --nocapture`, from a checkout with a site.env.
