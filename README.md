@@ -195,10 +195,21 @@ addons and news serve every realm.
 Needs a server image with the central login (ForeverCore `AUTH_DB_HOST`, `REALM_SECURITY`); an older image ignores
 those settings and runs the local realm against the local auth database, as before.
 
+## The bots' namespace
+
+`bot-chat` (Ollama on the GPU node, the bots' chat model) serves every realm in the cluster from its own namespace,
+`bots` (`k8s/bots`; `make bots-diff`, `make bots-apply`, `make bots-jobs` to download the model again). A realm's
+bot-bridge asks it at `http://bot-chat.bots:11434/v1`; the `bot-chat` alias in the realm's namespace keeps the older
+`http://bot-chat:11434/v1` working. The website manages it for the launcher's Bots tab with `BOTS_NAMESPACE=bots`.
+
+Moving it there from the `forever` namespace is one command, `make bots-move`: the old one stops (the node has one
+GPU), the new one starts and downloads the model, then the alias replaces the old Service and the old Deployment, Job
+and volume are deleted. Bots use their built-in lines for those minutes; no world server restarts.
+
 ## Adding a realm
 
 A realm is a directory under `realms/` plus a kustomization under `k8s/realms/`. The first realm, `forever`, still
-carries what its flavor shares (bnetserver, the `game` NLB, `bot-chat`) and keeps the unsuffixed object names. A
+carries what its flavor shares (bnetserver, the `game` NLB) and keeps the unsuffixed object names. A
 second realm of the same flavor needs, in this order:
 
 1. **Server support**: done in ForeverCore's image (`docker/README.md`, "Several realms" and "Central login"). A realm
@@ -206,7 +217,7 @@ second realm of the same flavor needs, in this order:
    `PLAYERBOT_DB`, optionally `WORLD_DB`/`HOTFIXES_DB`) and `REALM_SECURITY`, and registers itself in the login's
    `auth.realmlist` at start; bnetserver lists it within 10 seconds, without a restart. Create its databases on RDS
    first (the worldserver fills empty ones).
-2. **A flavor kustomization** (`k8s/flavors/<flavor>/`): bnetserver, the NLB and `bot-chat` move out of the first
+2. **A flavor kustomization** (`k8s/flavors/<flavor>/`): bnetserver and the NLB move out of the first
    realm into it, with the same object names so nothing is recreated.
 3. **The realm**: `k8s/realms/<realm>/` with `nameSuffix: -<realm>`, its own `forever-env`/`overrides`, its own world
    port on the NLB, and its own game data volume (the `game-data` claim is ReadWriteOnce).

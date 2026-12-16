@@ -1,6 +1,6 @@
 # Realm "forever" (flavor forever) in the "forever" cluster: the generic EKS overlay with its versions from versions.env,
 # flavors/forever/ and realms/forever/, and its settings from flavors/forever/flavor.env and realms/forever/.
-# Today this realm also carries what its flavor shares (bnetserver, the game NLB, bot-chat); those move to a flavor
+# Today this realm also carries what its flavor shares (bnetserver, the game NLB; bot-chat is in k8s/bots); those move to a flavor
 # kustomization when a second forever realm is added (README.md, "Adding a realm"). Render and apply only through the Makefile (it needs LoadRestrictionsNone to read
 # those files, and it leaves the one-shot Jobs out of a normal apply):
 #   make server-diff && make server-apply
@@ -91,14 +91,6 @@ replacements:
       - select: { kind: Deployment, name: bnetserver }
         fieldPaths: ["spec.template.spec.containers.[name=bnetserver].image"]
         options: { delimiter: ":", index: 1 }
-  - source: { kind: ConfigMap, name: versions, fieldPath: data.OLLAMA_TAG }
-    targets:
-      - select: { kind: Deployment, name: bot-chat }
-        fieldPaths: [spec.template.spec.containers.0.image]
-        options: { delimiter: ":", index: 1 }
-      - select: { kind: Job, name: bot-chat-pull }
-        fieldPaths: [spec.template.spec.containers.0.image]
-        options: { delimiter: ":", index: 1 }
   - source: { kind: ConfigMap, name: versions, fieldPath: data.MYSQL_TAG }
     targets:
       - select: { kind: CronJob, name: realm-keep-online }
@@ -109,8 +101,3 @@ replacements:
       - select: { kind: Job, name: game-data-sync }
         fieldPaths: ["spec.template.spec.containers.[name=sync].image"]
         options: { delimiter: ":", index: 1 }
-  # the model the bot-chat-pull Job downloads is the one the bots use
-  - source: { kind: ConfigMap, name: realm, fieldPath: data.BOT_BRIDGE_MODEL }
-    targets:
-      - select: { kind: Job, name: bot-chat-pull }
-        fieldPaths: [spec.template.spec.containers.0.command.2]

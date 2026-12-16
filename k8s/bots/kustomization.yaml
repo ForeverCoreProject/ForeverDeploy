@@ -1,0 +1,36 @@
+# The bots' chat model, shared by every realm in the cluster: bot-chat (Ollama on the GPU node) in its own namespace, so
+# no realm's apply or restart touches it. A realm's bot-bridge asks it at http://bot-chat.bots:11434/v1.
+# Render and apply through the Makefile: make bots-diff, make bots-apply (bot-chat-pull is a one-shot: make bots-jobs).
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: bots
+resources:
+  - namespace.yaml
+  - bot-chat.yaml
+  - rbac.yaml
+configMapGenerator:
+  # versions.env, read by the replacements below; never applied
+  - name: versions
+    envs: [../../versions.env]
+    options:
+      disableNameSuffixHash: true
+      annotations: { config.kubernetes.io/local-config: "true" }
+  # the model to download: the one the first realm's bots use (the Bots tab can pull others into the same store)
+  - name: realm
+    envs: [../../realms/forever/realm.env]
+    options:
+      disableNameSuffixHash: true
+      annotations: { config.kubernetes.io/local-config: "true" }
+replacements:
+  - source: { kind: ConfigMap, name: versions, fieldPath: data.OLLAMA_TAG }
+    targets:
+      - select: { kind: Deployment, name: bot-chat }
+        fieldPaths: [spec.template.spec.containers.0.image]
+        options: { delimiter: ":", index: 1 }
+      - select: { kind: Job, name: bot-chat-pull }
+        fieldPaths: [spec.template.spec.containers.0.image]
+        options: { delimiter: ":", index: 1 }
+  - source: { kind: ConfigMap, name: realm, fieldPath: data.BOT_BRIDGE_MODEL }
+    targets:
+      - select: { kind: Job, name: bot-chat-pull }
+        fieldPaths: [spec.template.spec.containers.0.command.2]

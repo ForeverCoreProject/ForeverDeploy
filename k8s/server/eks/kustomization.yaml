@@ -15,7 +15,7 @@ resources:
   - game-data.yaml
   - game-lb.yaml
   - bot-bridge-pvc.yaml
-  - bot-chat.yaml
+  - bot-chat-alias.yaml
 images:
   - name: forever-trinitycore
     newName: ACCOUNT_ID.dkr.ecr.us-east-1.amazonaws.com/forever-trinitycore

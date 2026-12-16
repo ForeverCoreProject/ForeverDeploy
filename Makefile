@@ -10,6 +10,10 @@
 #   make web-apply
 #   make login-diff      the central login's shared parts (k8s/login: the way in for realms outside the cluster)
 #   make login-apply
+#   make bots-diff       the bots' chat model, shared by every realm (k8s/bots, namespace bots)
+#   make bots-apply
+#   make bots-jobs       re-run bot-chat-pull (downloads the model)
+#   make bots-move       one time: bot-chat from the forever namespace to bots
 #   make versions        every pinned version in one table
 #   make tf-plan         terraform (AWS_PROFILE is set for you)
 #   make compose-config  the realm as compose services, fully resolved
@@ -59,7 +63,7 @@ site-env: build/site.sed
 	@for f in $(ENV_SOURCES); do $(SUBST) $$f > build/env/$$(echo $$f | tr / _); done
 
 .PHONY: help render diff apply realm-diff realm-apply realm-jobs realm-pull web-diff web-apply versions \
-        tf-init tf-plan tf-apply compose-config compose-up compose-down kc-dry-run login-diff login-apply
+        tf-init tf-plan tf-apply compose-config compose-up compose-down kc-dry-run login-diff login-apply bots-diff bots-apply bots-jobs bots-move
 
 help:
 	@sed -n 's/^#   //p' Makefile
@@ -69,9 +73,10 @@ render: build/site.sed
 	@for r in $(REALMS); do $(RENDER) k8s/realms/$$r > build/realm-$$r.yaml; echo build/realm-$$r.yaml; done
 	@$(RENDER) k8s/web > build/web.yaml; echo build/web.yaml
 	@$(RENDER) k8s/login > build/login.yaml; echo build/login.yaml
+	@$(RENDER) k8s/bots > build/bots.yaml; echo build/bots.yaml
 	@$(SUBST) k8s/jobs/rds-init.yaml | $(NO_TOKENS) > build/rds-init.yaml; echo build/rds-init.yaml
 
-diff: web-diff login-diff
+diff: web-diff login-diff bots-diff
 	@for r in $(REALMS); do $(MAKE) --no-print-directory realm-diff REALM=$$r; done
 
 apply: diff
@@ -79,6 +84,7 @@ apply: diff
 	@for r in $(REALMS); do $(MAKE) --no-print-directory realm-apply REALM=$$r CONFIRMED=1; done
 	@$(MAKE) --no-print-directory web-apply CONFIRMED=1
 	@$(MAKE) --no-print-directory login-apply CONFIRMED=1
+	@$(MAKE) --no-print-directory bots-apply CONFIRMED=1
 
 # --- realms ----------------------------------------------------------------------------------------------------------
 realm-diff: build/site.sed
@@ -91,7 +97,7 @@ realm-apply: build/site.sed
 	@[ -n "$${CONFIRMED:-}" ] || { $(MAKE) --no-print-directory realm-diff; read -r -p "Apply realm $(REALM)? [y/N] " a; [ "$$a" = y ]; }
 	@$(RENDER) k8s/realms/$(REALM) | $(NO_JOBS) | $(KUBECTL) apply -f -
 
-# Re-runs the realm's one-shot Jobs (game-data-sync, bot-chat-pull); JOB=<name> for one. A Job is immutable, so the
+# Re-runs the realm's one-shot Jobs (game-data-sync); JOB=<name> for one. A Job is immutable, so the
 # old one is replaced.
 realm-jobs: build/site.sed
 	@mkdir -p build
@@ -124,6 +130,44 @@ login-diff: build/site.sed
 login-apply: build/site.sed
 	@[ -n "$${CONFIRMED:-}" ] || { $(MAKE) --no-print-directory login-diff; read -r -p "Apply the login's shared parts? [y/N] " a; [ "$$a" = y ]; }
 	@$(RENDER) k8s/login | $(KUBECTL) apply -f -
+
+# --- the bots' chat model -------------------------------------------------------------------------------------------
+# bot-chat in its own namespace, shared by every realm (k8s/bots). Applying it restarts no realm.
+BOTS_KUBECTL := kubectl --context $(CONTEXT) -n bots
+bots-diff: build/site.sed
+	@echo "== bots"
+	@if kubectl --context $(CONTEXT) get namespace bots >/dev/null 2>&1; then \
+	  $(RENDER) k8s/bots | $(NO_JOBS) | $(BOTS_KUBECTL) diff -f - || [ $$? -eq 1 ]; \
+	else echo "namespace bots does not exist yet; an apply creates all of:"; \
+	  $(RENDER) k8s/bots | $(NO_JOBS) | yq '"  " + .kind + " " + .metadata.name' | grep -v '^---$$'; fi
+
+bots-apply: build/site.sed
+	@[ -n "$${CONFIRMED:-}" ] || { $(MAKE) --no-print-directory bots-diff; read -r -p "Apply the bots' chat model? [y/N] " a; [ "$$a" = y ]; }
+	@$(RENDER) k8s/bots | $(NO_JOBS) | $(BOTS_KUBECTL) apply -f -
+
+# One-time move of bot-chat from the forever namespace to bots (README, "The bots' namespace"). The GPU node has one
+# GPU, so the old Ollama stops first; the bots fall back to their built-in lines until the new one has the model
+# (a few minutes: the model is downloaded again). No world server restarts. Then the old one's Job and volume go.
+bots-move: build/site.sed
+	@$(MAKE) --no-print-directory bots-diff
+	@read -r -p "Move bot-chat from forever to bots on $(CONTEXT)? [y/N] " a; [ "$$a" = y ]
+	$(KUBECTL) scale deployment bot-chat --replicas=0
+	$(MAKE) --no-print-directory bots-apply CONFIRMED=1
+	$(BOTS_KUBECTL) rollout status deployment bot-chat --timeout=15m
+	$(MAKE) --no-print-directory bots-jobs
+	$(BOTS_KUBECTL) wait --for=condition=complete job/bot-chat-pull --timeout=30m
+	@# a Service cannot change from ClusterIP to ExternalName in place
+	$(KUBECTL) delete service bot-chat
+	$(RENDER) k8s/realms/forever | yq 'select(.kind == "Service" and .metadata.name == "bot-chat")' | $(KUBECTL) apply -f -
+	$(KUBECTL) delete deployment bot-chat --ignore-not-found
+	$(KUBECTL) delete job bot-chat-pull --ignore-not-found
+	$(KUBECTL) delete pvc bot-chat-models --ignore-not-found
+
+bots-jobs: build/site.sed
+	@mkdir -p build
+	@$(RENDER) k8s/bots | $(ONLY_JOBS) > build/bots-jobs.yaml
+	@$(BOTS_KUBECTL) delete job bot-chat-pull --ignore-not-found
+	@$(BOTS_KUBECTL) apply -f build/bots-jobs.yaml
 
 # --- versions --------------------------------------------------------------------------------------------------------
 versions:
