@@ -74,7 +74,7 @@ Secrets stay in `secrets.env` in your site folder (`MYSQL_ROOT_PASSWORD`, `DB_PA
 
 `make app` builds and opens a macOS app (Tauri, `app/`) with three pages, for the live cluster or this machine's kind one:
 
-- **Realms:** what runs, which version, who is online; start, stop and restart.
+- **Realms:** what runs, which version, who is online; start, stop and restart; add and remove a ruleset (below).
 - **Deploy:** the make targets above. It shows a target's diff, then applies it.
 - **Accounts:** find an account and set its level, on every realm or one. Needs a website with `/api/admin/accounts`
   (ForeverLauncher `docs/ADMIN_API.md`).
@@ -91,6 +91,22 @@ website knows only the one realm it manages), it asks first.
 Its look is the launcher's: `make app-shared` takes the styles and artwork from the release in `LAUNCHER_TAG`. `make app-ca`
 puts the login server's public CA certificate in your site folder. `make app-test` runs the tests; `cargo test -- --ignored`
 in `app/src-tauri` adds the checks against the real clusters, which only read.
+
+### Adding and removing a ruleset
+
+For the layout with realm groups (`realms/<group>/<ruleset>/`); a new group also needs Terraform and an address, and is
+made by hand. The app does each step on **Realms** and **Deploy**; `tools/realm.py` is the same thing in a terminal.
+
+| | Add | Remove |
+|---|---|---|
+| 1. Pull request | **Add realm**: `tools/realm.py add GROUP/RULESET --type pvp --name "…"`. It chooses the realm id, the port and the database names, and says whether the group's node has room | **Remove**: `tools/realm.py remove GROUP/RULESET` |
+| 2. After the merge | **Update checkout**, then **Create databases**: `tools/realm.py databases GROUP/RULESET --context …` | **Update checkout**, then deploy the group (closes its port) |
+| 3. In the cluster | deploy the group (opens its port), then the realm | **Delete from cluster**: `tools/realm.py retire GROUP/RULESET --context …` (`--dry-run` only says what) |
+
+A new realm is seen by administrators only (`REALM_SECURITY=3`) until you set it to `0`; taking the line out does not open it.
+Removing a realm deletes its world server, settings and bot chat data, and **never its databases**: the characters stay. Its id
+and database names are not given out again. The first realm of a group cannot be removed, and a group has one realm for each
+of the game's ruleset cards (Normal, PvP, Roleplay).
 
 ## Releasing a server change
 

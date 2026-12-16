@@ -27,3 +27,13 @@
 .levels form { display: grid; grid-template-columns: 1fr 170px 170px auto; align-items: center; gap: 8px; font-size: 13px; }
 .levels select { padding: 6px 30px 6px 10px; font-size: 13px; }
 .error { white-space: pre-line; user-select: text; }
+.do { display: flex; gap: 6px; flex: none; }
+.do.end { justify-content: flex-end; }
+.btn.danger { color: #fff; border: 0; background: #b94141; }
+.btn.danger:hover:not(:disabled) { background: #cf5050; }
+dialog { width: 560px; padding: 22px 24px; color: var(--text); background: var(--slate-2); border: 1px solid var(--line-2); border-radius: 6px; }
+dialog::backdrop { background: rgba(0, 0, 0, 0.6); }
+dialog form { display: grid; gap: 14px; }
+dialog h2, dialog p { margin: 0; }
+#type-text { white-space: pre-line; }
+.two { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }

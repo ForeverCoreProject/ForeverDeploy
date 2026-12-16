@@ -407,6 +407,7 @@ app-build: app-shared
 app-dev: app-shared app-ca
 	cd app && FOREVER_DEPLOY_DIR="$(DEPLOY_DIR)" $(TAURI) dev
 app-test: app-shared
+	python3 -B -m unittest discover tools
 	cd app/src-tauri && cargo test
 
 app-shared:
