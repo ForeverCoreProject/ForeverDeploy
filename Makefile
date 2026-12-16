@@ -31,7 +31,7 @@ SHELL        := /bin/bash
 CONTEXT      ?= forever
 # the login's namespace: bnetserver, the website, the login database tunnel (k8s/login, k8s/web)
 NAMESPACE    ?= wow-forever-login
-REALM        ?= wow-forever-live/normal
+REALM        ?= $(if $(filter kind-forever,$(CONTEXT)),wow-forever-ltr/normal,wow-forever-live/normal)
 FLAVOR       := $(shell sed -n 's/^FLAVOR=//p' realms/$(REALM)/realm.env 2>/dev/null)
 # Your site: the account-specific values (site.env), the passwords (secrets.env) and terraform's backend and
 # variables (backend.hcl, terraform.tfvars), all outside git. Templates: *.example in this repo (README, "Your site").
@@ -66,7 +66,11 @@ ENV_SOURCES  := versions.env flavors/$(FLAVOR)/versions.env flavors/$(FLAVOR)/fl
 ENV_FILES    = $(foreach f,$(ENV_SOURCES),--env-file build/env/$(subst /,_,$(f))) --env-file $(SITE) --env-file $(SECRETS)
 # A realm is realms/<group>/<ruleset>/ (realm.env, overrides/, versions.env): world server world-<ruleset> in the
 # namespace <group>. Realms with ENABLED=0 in their realm.env are stubs: described, never rendered or applied.
-REALMS       := $(foreach f,$(wildcard realms/*/*/realm.env),$(if $(shell grep -qx 'ENABLED=0' $(f) && echo off),,$(patsubst realms/%/realm.env,%,$(f))))
+# CLUSTER=local in a realm.env: a realm of this machine's kind cluster alone (the LTR). With CONTEXT=kind-forever only
+# those realms are rendered and applied; on any other cluster never.
+REALMS_ALL   := $(foreach f,$(wildcard realms/*/*/realm.env),$(if $(shell grep -qx 'ENABLED=0' $(f) && echo off),,$(patsubst realms/%/realm.env,%,$(f))))
+REALMS_LOCAL := $(foreach r,$(REALMS_ALL),$(if $(shell grep -qx 'CLUSTER=local' realms/$(r)/realm.env && echo on),$(r)))
+REALMS       := $(if $(filter kind-forever,$(CONTEXT)),$(REALMS_LOCAL),$(filter-out $(REALMS_LOCAL),$(REALMS_ALL)))
 GROUPS       := $(sort $(foreach r,$(REALMS),$(firstword $(subst /, ,$(r)))))
 STUBS        := $(patsubst realms/%/realm.env,%,$(foreach f,$(wildcard realms/*/realm.env realms/*/*/realm.env),$(if $(shell grep -qx 'ENABLED=0' $(f) && echo on),$(f))))
 # the realms' objects carry their own namespaces
@@ -113,12 +117,26 @@ help:
 render: build/site.sed
 	@mkdir -p build
 	@for r in $(GROUPS) $(REALMS); do f=build/realm-$$(echo $$r | tr / -).yaml; $(RENDER) k8s/realms/$$r > $$f; echo $$f; done
-	@$(RENDER) k8s/web > build/web.yaml; echo build/web.yaml
-	@$(RENDER) k8s/login > build/login.yaml; echo build/login.yaml
+	@$(WEB_RENDER) > build/web.yaml; echo build/web.yaml
+	@$(LOGIN_RENDER) > build/login.yaml; echo build/login.yaml
 	@$(RENDER) k8s/bots > build/bots.yaml; echo build/bots.yaml
 	@$(SUBST) k8s/jobs/rds-init.yaml | $(NO_TOKENS) > build/rds-init.yaml; echo build/rds-init.yaml
 
 # kubectl diff against the login's namespace, or the list of what an apply creates while that does not exist yet
+define diff_or_list_login
+if kubectl --context $(CONTEXT) get namespace $(NAMESPACE) >/dev/null 2>&1; then \
+	  $(LOGIN_RENDER) | $(KUBECTL) diff -f - || [ $$? -eq 1 ]; \
+	else echo "namespace $(NAMESPACE) does not exist yet; an apply creates all of:"; \
+	  $(LOGIN_RENDER) | yq '"  " + .kind + " " + .metadata.name' | grep -v '^---$$'; fi
+endef
+
+define diff_or_list_web
+if kubectl --context $(CONTEXT) get namespace $(NAMESPACE) >/dev/null 2>&1; then \
+	  $(WEB_RENDER) | $(KUBECTL) diff -f - || [ $$? -eq 1 ]; \
+	else echo "namespace $(NAMESPACE) does not exist yet; an apply creates all of:"; \
+	  $(WEB_RENDER) | yq '"  " + .kind + " " + .metadata.name' | grep -v '^---$$'; fi
+endef
+
 define diff_or_list
 if kubectl --context $(CONTEXT) get namespace $(NAMESPACE) >/dev/null 2>&1; then \
 	  $(RENDER) $(1) | $(KUBECTL) diff -f - || [ $$? -eq 1 ]; \
@@ -147,6 +165,7 @@ no-old-layout:
 
 # --- realms ----------------------------------------------------------------------------------------------------------
 realm-diff: build/site.sed
+	@$(if $(filter $(REALM_GROUP),$(foreach r,$(REALMS),$(firstword $(subst /, ,$(r))))),:,echo "realm $(REALM) is not one of $(CONTEXT)'s ($(REALMS)): the LTR (CLUSTER=local) is kind-forever's alone" >&2; exit 1)
 	@! grep -qsx 'ENABLED=0' realms/$(REALM)/realm.env || { echo "realm $(REALM) is a stub (ENABLED=0)"; exit 1; }
 	@echo "== $(if $(REALM_RULESET),realm $(REALM) (world-$(REALM_RULESET)),realm group $(REALM): its shared parts) in $(REALM_GROUP)"
 	@if kubectl --context $(CONTEXT) get namespace $(REALM_GROUP) >/dev/null 2>&1; then \
@@ -155,6 +174,7 @@ realm-diff: build/site.sed
 	  $(RENDER) k8s/realms/$(REALM) | $(NO_JOBS) | yq '"  " + .kind + " " + .metadata.name' | grep -v '^---$$'; fi
 
 realm-apply: no-old-layout build/site.sed
+	@$(if $(filter $(REALM_GROUP),$(foreach r,$(REALMS),$(firstword $(subst /, ,$(r))))),:,echo "realm $(REALM) is not one of $(CONTEXT)'s ($(REALMS)): the LTR (CLUSTER=local) is kind-forever's alone" >&2; exit 1)
 	@! grep -qsx 'ENABLED=0' realms/$(REALM)/realm.env || { echo "realm $(REALM) is a stub (ENABLED=0)"; exit 1; }
 	@[ -n "$${CONFIRMED:-}" ] || { $(MAKE) --no-print-directory realm-diff; read -r -p "Apply $(REALM)? [y/N] " a; [ "$$a" = y ]; }
 	@$(RENDER) k8s/realms/$(REALM) | $(NO_JOBS) | $(RKUBECTL) apply -f -
@@ -162,6 +182,7 @@ realm-apply: no-old-layout build/site.sed
 # Re-runs a realm group's one-shot Jobs (REALM=wow-forever-live: game-data-sync); JOB=<name> for one. A Job is immutable, so
 # the old one is replaced.
 realm-jobs: build/site.sed
+	@$(if $(filter $(REALM_GROUP),$(foreach r,$(REALMS),$(firstword $(subst /, ,$(r))))),:,echo "realm $(REALM) is not one of $(CONTEXT)'s ($(REALMS)): the LTR (CLUSTER=local) is kind-forever's alone" >&2; exit 1)
 	@mkdir -p build
 	@$(RENDER) k8s/realms/$(REALM_GROUP) | $(ONLY_JOBS) | yq 'select("$(JOB)" == "" or .metadata.name == "$(JOB)")' > build/jobs.yaml
 	@for j in $$(yq '.metadata.name' build/jobs.yaml | grep -v '^---$$'); do $(RKUBECTL) -n $(REALM_GROUP) delete job "$$j" --ignore-not-found; done
@@ -181,23 +202,30 @@ realm-pull:
 	@git status --short realms/$(REALM) website
 
 # --- website ---------------------------------------------------------------------------------------------------------
+# The login's render: on kind-forever its bnetserver names the first realm after the LTR's (it keeps realm 70's row
+# in step with its own settings, which are the live group's first realm)
+LTR_FIRST     := realms/wow-forever-ltr/normal/realm.env
+LTR_NAME      := $(shell sed -n 's/^REALM_NAME=//p' $(LTR_FIRST))
+LOGIN_RENDER  = $(RENDER) k8s/login $(if $(filter kind-forever,$(CONTEXT)),| yq '(select(.kind == "ConfigMap" and .metadata.name == "forever-env") | .data.REALM_NAME) = "$(LTR_NAME)"')
+# The website's render: on kind-forever it manages the LTR's first realm instead of the live group's
+WEB_RENDER    = $(RENDER) k8s/web $(if $(filter kind-forever,$(CONTEXT)),| sed 's/wow-forever-live/wow-forever-ltr/g')
 web-diff: build/site.sed
 	@echo "== website"
-	@$(call diff_or_list,k8s/web)
+	@$(call diff_or_list_web)
 
 web-apply: no-old-layout build/site.sed
 	@[ -n "$${CONFIRMED:-}" ] || { $(MAKE) --no-print-directory web-diff; read -r -p "Apply the website? [y/N] " a; [ "$$a" = y ]; }
-	@$(RENDER) k8s/web | $(KUBECTL) apply -f -
+	@$(WEB_RENDER) | $(KUBECTL) apply -f -
 
 # --- the central login ----------------------------------------------------------------------------------------------
 # What every realm on the login shares, wherever it runs (k8s/login). Applying it restarts no realm.
 login-diff: build/site.sed
 	@echo "== login"
-	@$(call diff_or_list,k8s/login)
+	@$(call diff_or_list_login)
 
 login-apply: no-old-layout build/site.sed
 	@[ -n "$${CONFIRMED:-}" ] || { $(MAKE) --no-print-directory login-diff; read -r -p "Apply the login's shared parts? [y/N] " a; [ "$$a" = y ]; }
-	@$(RENDER) k8s/login | $(KUBECTL) apply -f -
+	@$(LOGIN_RENDER) | $(KUBECTL) apply -f -
 
 # --- the bots' chat model -------------------------------------------------------------------------------------------
 # bot-chat in its own namespace, shared by every realm (k8s/bots). Applying it restarts no realm.

@@ -1,0 +1,37 @@
+# Realm wow-forever-ltr/pvp: "Forever PvP", realm 75, world server world-pvp in namespace wow-forever-ltr, world port 8086.
+# Settings: flavors/forever/flavor.env and realms/wow-forever-ltr/pvp/ (realm.env, overrides/, versions.env).
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: wow-forever-ltr
+nameSuffix: -pvp
+resources:
+  - ../../../world
+components:
+  - ../../../world/versions
+labels:
+  # every object and pod, for filtering (forever.game/realm, below, is also its pods' selector)
+  - pairs: { app.kubernetes.io/part-of: forever, app.kubernetes.io/component: world, forever.game/group: wow-forever-ltr }
+    includeTemplates: true
+  - pairs: { forever.game/realm: pvp }
+    includeSelectors: true
+configMapGenerator:
+  - name: versions
+    envs: [../../../../versions.env, ../../../../flavors/forever/versions.env, ../../../../realms/wow-forever-ltr/pvp/versions.env]
+    options:
+      disableNameSuffixHash: true
+      annotations: { config.kubernetes.io/local-config: "true" }
+  - name: forever-env
+    envs: [../../../../flavors/forever/flavor.env, ../../../../realms/wow-forever-ltr/pvp/realm.env]
+    options: { disableNameSuffixHash: true }
+  - name: overrides
+    files:
+      - worldserver.conf=../../../../realms/wow-forever-ltr/pvp/overrides/worldserver.conf
+      - worldserver.conf.example=../../../../realms/wow-forever-ltr/pvp/overrides/worldserver.conf.example
+    options: { disableNameSuffixHash: true }
+patches:
+  # its world port (keep equal to WORLD_PORT in realm.env), named for the group's game NLB
+  - target: { kind: Deployment, name: world }
+    patch: |-
+      - op: replace
+        path: /spec/template/spec/containers/0/ports/0
+        value: { containerPort: 8086, name: world-pvp }
