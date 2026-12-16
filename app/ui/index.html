@@ -34,7 +34,7 @@
     <section class="view view-server" id="view-realms">
       <div class="panel">
         <header class="head">
-          <div><h2>Realms</h2><p class="muted" id="realms-players"></p></div>
+          <div><h2 id="realms-title">Realms</h2><p class="muted" id="realms-players"></p></div>
           <div class="do"><button class="btn small" type="button" id="realm-new" hidden>Add realm…</button>
           <button class="btn small" type="button" id="realms-refresh">Refresh</button></div>
         </header>
@@ -78,7 +78,7 @@
     <section class="view view-server" id="view-versions" hidden>
       <div class="panel">
         <header class="head"><div><h2>Versions</h2>
-          <p class="muted">What the repo pins for every cluster. A change opens a pull request; nothing is deployed until you merge it and deploy.</p></div>
+          <p class="muted">What <code>main</code> pins, for every cluster: the cluster chosen above does not change this list. A change opens a pull request; nothing is deployed until you merge it and deploy.</p></div>
           <button class="btn primary" type="button" id="versions-go" disabled>Open pull request</button>
         </header>
         <p class="error" id="versions-error" hidden></p>
@@ -104,6 +104,7 @@
             <div><h2 id="review-title"></h2><p class="muted" id="review-summary"></p></div>
             <button class="btn primary" type="button" id="apply" disabled>Apply</button>
           </header>
+          <p class="notice" id="review-replaces" hidden></p>
           <p class="notice" id="review-restart" hidden>This changes a world server, so it restarts. Everyone on that realm is disconnected.</p>
           <p class="small muted" id="review-pull" hidden>Lines in red are removed. If one is a setting somebody changed on the server, run <code>make realm-pull</code> and commit it first, or this puts the old value back.</p>
           <pre class="srv-output diff" id="diff"></pre>

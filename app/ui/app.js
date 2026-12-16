@@ -39,6 +39,61 @@ function ago(since) {
   return minutes < 2880 ? `${Math.floor(minutes / 60)} h` : `${Math.floor(minutes / 1440)} days`;
 }
 
+// ---- menus: every <select> is shown as the launcher's dropdown; the select stays, hidden, and holds the value
+
+function closeMenus(except) {
+  for (const d of document.querySelectorAll('.dropdown.open')) {
+    if (d === except) continue;
+    d.classList.remove('open');
+    d.querySelector('.dropdown-menu').hidden = true;
+    d.querySelector('.dropdown-button').setAttribute('aria-expanded', 'false');
+  }
+}
+
+function menu(select) {
+  if (select.dataset.menu) return;
+  select.dataset.menu = '1';
+  const label = el('span');
+  const button = el('button', { className: 'dropdown-button', type: 'button', ariaHasPopup: 'listbox', ariaExpanded: 'false', ariaLabel: select.ariaLabel || '' }, label);
+  const list = el('div', { className: 'dropdown-menu', role: 'listbox', hidden: true });
+  const box = el('div', { className: `dropdown ${select.className}` }, button, list);
+  select.after(box);
+  select.hidden = true;
+  const show = () => { label.textContent = select.selectedOptions[0]?.textContent ?? ''; };
+  button.addEventListener('click', () => {
+    const opening = !box.classList.contains('open');
+    closeMenus(box);
+    if (!opening) return closeMenus();
+    list.replaceChildren(...[...select.options].map((o) => {
+      const item = el('button', { className: `dropdown-item${o.selected ? ' on' : ''}`, type: 'button', role: 'option', textContent: o.textContent });
+      item.addEventListener('click', () => {
+        closeMenus();
+        if (select.value === o.value) return;
+        select.value = o.value;
+        select.dispatchEvent(new Event('change', { bubbles: true }));
+        select.dispatchEvent(new Event('input', { bubbles: true }));
+      });
+      return item;
+    }));
+    box.classList.add('open');
+    list.hidden = false;
+    button.setAttribute('aria-expanded', 'true');
+    list.querySelector('.on')?.scrollIntoView({ block: 'nearest' });
+  });
+  // the label follows the select however its value changes: a pick, code, a form reset, new options
+  const own = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value');
+  Object.defineProperty(select, 'value', { get: () => own.get.call(select), set: (v) => { own.set.call(select, v); show(); } });
+  select.addEventListener('change', show);
+  select.form?.addEventListener('reset', () => setTimeout(show));
+  new MutationObserver(show).observe(select, { childList: true, subtree: true, attributes: true });
+  show();
+}
+
+document.addEventListener('click', (ev) => { if (!ev.target.closest('.dropdown')) closeMenus(); });
+document.addEventListener('keydown', (ev) => { if (ev.key === 'Escape') closeMenus(); });
+new MutationObserver(() => document.querySelectorAll('select:not([data-menu])').forEach(menu)).observe(document.body, { childList: true, subtree: true });
+document.querySelectorAll('select').forEach(menu);
+
 // one slow command at a time, with every button off meanwhile
 async function working(button, text, errorId, run) {
   if (busy) return;
@@ -72,19 +127,20 @@ async function loadRealms() {
   }
   if (context !== $('context').value) return;   // another cluster was chosen meanwhile
   showError('realms-error', null);
+  $('realms-title').textContent = isLive() ? 'Realms on the live server' : 'Realms on this Mac';
   const managed = r.workloads.find((w) => w.managed);
   $('realms-players').textContent = r.players && managed
     ? `${managed.title}: ${r.players.length ? `${r.players.length} online (${r.players.join(', ')})` : 'no players online'}, ${r.botsOnline} bots`
     : 'Who is online is not known here.';
   groups = r.groups;
   $('realm-new').hidden = !Object.keys(groups).length;
-  $('realms-list').replaceChildren(...r.missing.map(missingRow), ...r.workloads.map((w) => realmRow(w, r.gone)));
+  $('realms-list').replaceChildren(...realmSections(r));
   if (!r.workloads.length) showError('realms-error', 'Nothing of the server runs in this cluster.');
 }
 
 function rowButton(text, run) {
   const b = el('button', { className: 'btn small', type: 'button', textContent: text });
-  b.addEventListener('click', () => run(b));
+  b.addEventListener('click', (ev) => { ev.preventDefault(); run(b); });
   return b;
 }
 
@@ -94,32 +150,68 @@ function row(state, title, facts, ...buttons) {
     el('div', { className: 'do' }, ...buttons));
 }
 
+const opened = new Set();   // the rows someone opened, kept open across refreshes
+
+// one realm or service: a line to scan, and its details and actions when opened
+function card(key, state, title, summary, badges, facts, buttons) {
+  const details = el('details', { className: 'realm-card', open: opened.has(key) },
+    el('summary', {}, el('span', { className: `dot ${state}` }), el('strong', { textContent: title }),
+      ...badges.map(([kind, text]) => el('span', { className: `badge ${kind}`, textContent: text })),
+      el('span', { className: 'sum', textContent: summary })),
+    el('dl', {}, ...facts.filter(([, v]) => v !== '' && v != null).flatMap(([k, v]) => [el('dt', { textContent: k }), el('dd', { textContent: String(v) })])),
+    el('div', { className: 'do' }, ...buttons));
+  details.addEventListener('toggle', () => (details.open ? opened.add(key) : opened.delete(key)));
+  return details;
+}
+
+const STATE = { running: 'Running', starting: 'Starting', stopped: 'Stopped' };
+
+function workloadCard(w, gone, players) {
+  const key = `${w.namespace}/${w.name}`;
+  const badges = [];
+  const left = gone.find((id) => id === `${w.namespace}/${w.name.replace(/^world-/, '')}`);
+  if (left) badges.push(['warn', 'not in the checkout']);
+  if (w.pinned && w.version !== w.pinned) badges.push(['warn', 'test build']);
+  if (w.restarts > 4) badges.push(['bad', `${w.restarts} restarts`]);
+  const summary = [STATE[w.state], w.state !== 'stopped' && w.since ? `up ${ago(w.since)}` : null,
+    w.managed && players ? `${players.length} online` : null].filter(Boolean).join(' · ');
+  const buttons = (w.state === 'stopped' ? ['start'] : ['restart', 'stop']).map((action) =>
+    rowButton(action[0].toUpperCase() + action.slice(1), (b) => act(b, w, action)));
+  if (left) buttons.push(rowButton('Delete from cluster…', () => retire(left)));
+  else if (w.role === 'world' && w.realm.includes('/')) buttons.push(rowButton('Remove…', () => removeRealm(w)));
+  const facts = [
+    ['Runs', w.version], ['Repo pins', w.pinned && w.pinned !== w.version ? w.pinned : ''],
+    ['Players', w.managed && players ? (players.join(', ') || 'nobody') : ''],
+    ['Realm', w.realm], ['Workload', `${w.namespace}/${w.name}`], ['Restarts', w.restarts],
+    ['Started', w.since ? new Date(w.since).toLocaleString() : ''],
+  ];
+  return card(key, w.state, w.title, summary, badges, facts, buttons);
+}
+
 // in the checkout, not in this cluster: its databases first, then two ordinary deploys
-function missingRow(r) {
-  return row('', r.name, `not deployed here · ${r.id} · ${r.version}`,
+function missingCard(r) {
+  return card(`missing:${r.id}`, '', r.name, 'Not deployed here', [['', 'new']], [['Realm', r.id], ['Version', r.version]], [
     rowButton('Create databases', (b) => working(b, 'Creating…', 'realms-error', async () => {
       if (!await ask(`Create the databases of ${r.name} on ${where()}? Databases that exist are left as they are.`, { title: 'Forever Control' })) return;
       await invoke('ruleset_databases', { realm: r.id });
       toast(`The databases are there. Now deploy ${r.namespace}, then ${r.name}.`);
     })),
-    rowButton('Deploy…', () => show('deploy')));
+    rowButton('Deploy…', () => show('deploy'))]);
 }
 
-function realmRow(w, gone) {
-  const facts = [w.state, w.version, `${w.namespace}/${w.name}`];
-  if (w.since && w.state !== 'stopped') facts.push(`up ${ago(w.since)}`);
-  if (w.restarts) facts.push(`${w.restarts} restarts`);
-  const buttons = (w.state === 'stopped' ? ['start'] : ['restart', 'stop']).map((action) => {
-    return rowButton(action[0].toUpperCase() + action.slice(1), (b) => act(b, w, action));
-  });
-  const left = gone.find((id) => id === `${w.namespace}/${w.name.replace(/^world-/, '')}`);
-  if (left) {
-    facts.unshift('no longer in the checkout');
-    buttons.push(rowButton('Delete from cluster…', () => retire(left)));
-  } else if (w.role === 'world' && w.realm.includes('/')) {
-    buttons.push(rowButton('Remove…', () => removeRealm(w)));
-  }
-  return row(w.state, w.title, facts.join(' · '), ...buttons);
+const SHARED = { login: 'Shared by every realm', website: 'Shared by every realm', bots: 'Shared by every realm' };
+
+// realms by group, then what they share
+function realmSections(r) {
+  const sections = new Map();
+  const add = (name, node) => { if (!sections.has(name)) sections.set(name, []); sections.get(name).push(node); };
+  const groupName = (ns) => (ns.startsWith('wow-') ? ns.replace(/^wow-/, '').replace(/-/g, ' ') : 'Realms');
+  for (const m of r.missing) add(groupName(m.namespace), missingCard(m));
+  for (const w of r.workloads.filter((x) => x.role === 'world')) add(groupName(w.namespace), workloadCard(w, r.gone, r.players));
+  for (const w of r.workloads.filter((x) => SHARED[x.role])) add('Shared', workloadCard(w, r.gone, r.players));
+  const order = ([a], [b]) => (a === 'Shared') - (b === 'Shared') || a.localeCompare(b);
+  return [...sections].sort(order).map(([name, cards]) => el('section', { className: 'group' },
+    el('h3', { textContent: name[0].toUpperCase() + name.slice(1) }), ...cards));
 }
 
 // ---- adding and removing a realm
@@ -295,6 +387,8 @@ function review(button, row, target, blocked) {
     $('review-summary').textContent = d.empty ? `Nothing to apply: ${where()} already matches this checkout.`
       : d.objects.length ? `${d.objects.length} changed: ${d.objects.map((o) => `${o.kind} ${o.name}`).join(', ')}` : 'This is new on the cluster.';
     $('review-restart').hidden = !d.restarts;
+    $('review-replaces').textContent = d.replaces.join('\n');
+    $('review-replaces').hidden = !d.replaces.length;
     $('review-pull').hidden = !d.objects.some((o) => o.kind === 'ConfigMap');
     $('diff').hidden = d.empty;
     $('diff').replaceChildren(...diffLines(d.text));
@@ -316,7 +410,7 @@ $('apply').addEventListener('click', () => working($('apply'), 'Applying…', 'd
   }
   if (out.done) {
     $('review-summary').textContent = `Applied to ${where()}.`;
-    $('review-restart').hidden = $('review-pull').hidden = true;
+    $('review-restart').hidden = $('review-pull').hidden = $('review-replaces').hidden = true;
     toast(`${target.title} applied.`);
   }
 }));
