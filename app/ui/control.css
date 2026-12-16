@@ -40,3 +40,7 @@ dialog h2, dialog p { margin: 0; }
 .rows > .item > select { width: 210px; flex: none; padding: 6px 30px 6px 12px; font-size: 13px; }
 #versions-notes { display: grid; gap: 10px; }
 #versions-notes h3 { margin: 0; }
+.panel > h3 { margin: 10px 0 0; }
+#countdown select { width: 130px; flex: none; }
+#moderate-duration-row[hidden] { display: none; }
+.panel form.row .btn { flex: none; white-space: nowrap; }
