@@ -67,7 +67,7 @@ resource "aws_s3_bucket_policy" "data" {
   depends_on = [aws_s3_bucket_public_access_block.data]
 }
 
-# Read-only on data/ for the one service account forever/game-data-sync (k8s/overlays/eks/game-data.yaml). The game
+# Read-only on data/ for the service account game-data-sync of each realm namespace (k8s/overlays/eks/game-data.yaml). The game
 # server pods themselves get no AWS credentials.
 module "data_sync_pod_identity" {
   source  = "terraform-aws-modules/eks-pod-identity/aws"
@@ -94,10 +94,21 @@ module "data_sync_pod_identity" {
     },
   ]
 
+  # forever: the first realm, until it moves to wow-forever-live (make realm-move); then each realm group's namespace
   associations = {
     game_data_sync = {
       cluster_name    = module.eks.cluster_name
       namespace       = "forever"
+      service_account = "game-data-sync"
+    }
+    game_data_sync_wow_forever_live = {
+      cluster_name    = module.eks.cluster_name
+      namespace       = "wow-forever-live"
+      service_account = "game-data-sync"
+    }
+    game_data_sync_wow_forever_ptr = {
+      cluster_name    = module.eks.cluster_name
+      namespace       = "wow-forever-ptr"
       service_account = "game-data-sync"
     }
   }

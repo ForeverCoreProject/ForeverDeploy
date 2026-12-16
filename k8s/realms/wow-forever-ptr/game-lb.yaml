@@ -1,0 +1,20 @@
+# The world ports of the ptr realms, one per ruleset, on this group's own internet-facing NLB. Each port reaches only
+# its own world server: the target port is a name (world-<ruleset>) that only that world server's container carries.
+# Its address is SITE_WOW_FOREVER_PTR_ADDRESS, the realms' PUBLIC_ADDRESS.
+apiVersion: v1
+kind: Service
+metadata:
+  name: game
+  annotations:
+    service.beta.kubernetes.io/aws-load-balancer-type: external
+    service.beta.kubernetes.io/aws-load-balancer-scheme: internet-facing
+    service.beta.kubernetes.io/aws-load-balancer-nlb-target-type: ip
+    service.beta.kubernetes.io/aws-load-balancer-name: wow-forever-ptr
+    service.beta.kubernetes.io/aws-load-balancer-target-group-attributes: preserve_client_ip.enabled=true
+    service.beta.kubernetes.io/aws-load-balancer-attributes: load_balancing.cross_zone.enabled=true
+spec:
+  type: LoadBalancer
+  loadBalancerClass: service.k8s.aws/nlb
+  selector: { app: world }
+  ports:
+    - { name: normal, port: 8095, targetPort: world-normal, protocol: TCP }
