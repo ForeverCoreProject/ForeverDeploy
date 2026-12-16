@@ -207,8 +207,8 @@ kc-ps: kc-render
 #                        LOCAL_MODEL=0: without the bots' model
 #   make local-down      the realm's services and the login tunnel (the cluster, its databases and data stay)
 #   make local-delete    the whole cluster (and its kind-forever context)
-# kind-eks itself: brew install blairham/tap/kind-eks (or KIND_EKS=<path> for a checkout's build), 0.1.0 or later for
-# its ECR stand-in (kind-eks-version checks)
+# kind-eks itself: brew install blairham/tap/kind-eks (or KIND_EKS=<path> for a checkout's build), 0.2.0 or later for
+# its ECR and ALB stand-ins (kind-eks-version checks)
 KIND_EKS       ?= kind-eks
 KE              = $(KIND_EKS) -c build/kind-eks.yml
 LOCAL_KUBECTL  := kubectl --context kind-forever -n $(NAMESPACE)
@@ -238,8 +238,10 @@ LOCAL_LOGIN_DB_PORT ?= 13306
 LOCAL_HOST_IP       ?= $(shell colima ssh -- getent hosts host.lima.internal 2>/dev/null | awk '{print $$1}')
 LOGIN_DB_PID        := build/login-db-tunnel.pid
 
+# Rebuilt every time: LOCAL_WEB_PORT is a make variable, which no file's date records
+.PHONY: build/kind-eks.yml
 build/kind-eks.yml: local/kind-eks.yml build/site.sed
-	@$(SUBST) local/kind-eks.yml | $(NO_TOKENS) > $@
+	@$(SUBST) local/kind-eks.yml | sed 's/LOCAL_WEB_PORT/$(LOCAL_WEB_PORT)/' | $(NO_TOKENS) > $@
 
 local-up: local-realm-id local-cluster local-images local-objects local-data local-db $(if $(filter live,$(LOCAL_LOGIN)),local-login-db)
 	@# switching from LOCAL_LOGIN=own: its login and second realm are not in this mode's services, and kc-up leaves them
@@ -288,10 +290,11 @@ local-login-db-stop:
 	@if [ -f $(LOGIN_DB_PID) ]; then p=$$(cat $(LOGIN_DB_PID)); pkill -P $$p 2>/dev/null || true; kill $$p 2>/dev/null || true; \
 	  rm -f $(LOGIN_DB_PID); echo "login tunnel stopped"; fi
 
-# The website of the machine's own login (the live one serves the live login), as on EKS (k8s/web: ForeverLauncher's manifests at WEB_TAG) without the ALB Ingress, published on
-# 127.0.0.1:$(LOCAL_WEB_PORT) through the load balancer stand-in. Its forever-env is the realm's own (k8s/realms/<realm>
-# renders it from flavor.env and realm.env) with local/local.env's values over it, the same values kind-compose gives
-# the servers; its SOAP password comes from secrets.env. Its admin API manages kind-compose's StatefulSets only from a
+# The website of the machine's own login (the live one serves the live login), as on EKS (k8s/web: ForeverLauncher's
+# manifests at WEB_TAG), its ALB Ingress included: kind-eks's ALB stand-in serves it on 127.0.0.1:$(LOCAL_WEB_PORT)
+# (local/kind-eks.yml). web-local, the Service that published it before kind-eks had one, is removed.
+# Its forever-env is the realm's own (k8s/realms/<realm> renders it from flavor.env and realm.env) with
+# local/local.env's values over it, the same values kind-compose gives the servers; its SOAP password comes from secrets.env. Its admin API manages kind-compose's StatefulSets only from a
 # website release that includes ForeverLauncher #37; before that the Server tab shows the components as unknown.
 local-web: build/site.sed
 	@$(RENDER) k8s/realms/$(REALM) | yq -o=json 'select(.kind == "ConfigMap" and .metadata.name == "forever-env")' | \
@@ -299,12 +302,10 @@ local-web: build/site.sed
 	@set -a; . $(SECRETS); set +a; \
 	  $(LOCAL_KUBECTL) create secret generic forever-web-secrets --from-literal=SOAP_PASSWORD="$$SOAP_PASSWORD" \
 	    --dry-run=client -o yaml | $(LOCAL_KUBECTL) apply -f - >/dev/null
-	@$(LOCAL_WEB_RENDER) | yq 'select(.kind != "Ingress")' | \
+	@$(LOCAL_KUBECTL) delete service web-local --ignore-not-found >/dev/null
+	@$(LOCAL_WEB_RENDER) | \
 	  yq '(select(.kind == "Deployment") | .spec.template.spec.containers[0].env[] | select(.name == "SERVER_NAME") | .value) = "$(LOCAL_WEB_NAME)"' | \
 	  $(LOCAL_KUBECTL) apply -f - >/dev/null
-	@printf '%s\n' 'apiVersion: v1' 'kind: Service' 'metadata: { name: web-local }' 'spec:' \
-	  '  type: LoadBalancer' '  loadBalancerClass: service.k8s.aws/nlb' '  selector: { app: web }' \
-	  '  ports: [{ name: http, port: $(LOCAL_WEB_PORT), targetPort: 8000 }]' | $(LOCAL_KUBECTL) apply -f - >/dev/null
 	@$(LOCAL_KUBECTL) rollout status deploy/web --timeout=300s
 	@echo "website on http://localhost:$(LOCAL_WEB_PORT)"
 
@@ -333,10 +334,11 @@ local-model:
 local-cluster: kind-eks-version build/kind-eks.yml
 	@set -a; . $(SECRETS); set +a; $(KE) create
 
-# kind-eks before 0.1.0 has no ecr: section and no push; it would stop at "unknown field ecr" instead of saying so.
+# kind-eks before 0.2.0 has no alb: section (and before 0.1.0 no ecr:); it would stop at "unknown field" instead of
+# saying so. trust came with the ALB stand-in, so it tells them apart.
 kind-eks-version:
-	@$(KIND_EKS) push -h >/dev/null 2>&1 || \
-	  { echo "$(KIND_EKS) has no ECR stand-in (kind-eks push); local/kind-eks.yml needs 0.1.0 or later: brew upgrade kind-eks" >&2; exit 1; }
+	@$(KIND_EKS) trust -h >/dev/null 2>&1 || \
+	  { echo "$(KIND_EKS) has no ALB stand-in; local/kind-eks.yml needs 0.2.0 or later: brew upgrade kind-eks" >&2; exit 1; }
 
 # The ECR images the realm runs, pulled into docker if missing (needs AWS_PROFILE), then pushed into
 # kind-eks's ECR stand-in under the same names, from which every node pulls them as it would from ECR.

@@ -20,6 +20,10 @@ storageClasses: [gp3, gp3-mysql]
 loadBalancer:
   classes: [service.k8s.aws/nlb]
   address: 127.0.0.1
+  # and its ALB class: k8s/web's Ingress, unchanged, with its port 80 listener on LOCAL_WEB_PORT here (the Makefile
+  # fills it in). Brings kind-eks's cert-manager along, for HTTPS listeners. Needs kind-eks 0.2.0 or later.
+  alb:
+    ports: { "80": LOCAL_WEB_PORT }
 
 # terraform/rds.tf: MySQL 8.4, master user admin (password from secrets.env, as on AWS), and its parameter group.
 # The endpoint is the real one: inside the cluster it resolves to this stand-in, so DB_HOST is unchanged.
