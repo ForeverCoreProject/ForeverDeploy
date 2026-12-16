@@ -72,9 +72,11 @@ Secrets stay in `secrets.env` in your site folder (`MYSQL_ROOT_PASSWORD`, `DB_PA
 
 ## Forever Control
 
-`make app` builds and opens a macOS app (Tauri, `app/`) with four pages, for the live cluster or this machine's kind one:
+`make app` builds and opens a macOS app (Tauri, `app/`) with five pages, for the live cluster or this machine's kind one:
 
 - **Realms:** what runs, which version, who is online; start, stop and restart; add and remove a ruleset (below).
+- **Players:** who is on the live realm the website manages; kick, ban, message everyone, and restart with a countdown the
+  server itself gives in chat (same version and settings: a deploy or a settings change still needs its own restart).
 - **Versions:** what `origin/main` pins for each realm, the login server, the website and the launcher, next to what is
   released. Choosing other releases, newer or older, opens a pull request once their images are in the registry. Going back
   does not undo what a newer server changed in the databases.

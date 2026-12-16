@@ -43,6 +43,14 @@ type Answer<T> = std::result::Result<T, Failure>;
 pub struct Status {
     pub players: Vec<String>,
     pub bots_online: u32,
+    pub realm: RealmStatus,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct RealmStatus {
+    pub name: String,
+    pub online: bool,
 }
 
 pub fn parse(status: u16, text: &str) -> Answer<Value> {
@@ -62,6 +70,16 @@ pub fn parse(status: u16, text: &str) -> Answer<Value> {
         (502, "orchestrator_error") => other("The website could not reach the cluster."),
         (400..=499, e) if !e.is_empty() => other(e),
         _ => Err(Failure::Other(format!("The website answered with an error ({status})."))),
+    }
+}
+
+/// The console answers 200 for a refused command too.
+fn said(answer: &Value) -> Answer<String> {
+    let output = answer["output"].as_str().unwrap_or_default().trim().to_string();
+    match answer["ok"].as_bool() {
+        Some(true) => Ok(output),
+        _ if output.is_empty() => Err(Failure::Other("The server refused it and gave no reason.".into())),
+        _ => Err(Failure::Other(output)),
     }
 }
 
@@ -106,6 +124,11 @@ impl Website {
         self.call(Method::POST, "/server", &[], Some(body)).await.map(|_| ())
     }
 
+    /// Runs a worldserver command; what the server said, as an error when it refused.
+    pub async fn console(&self, command: &str) -> Answer<String> {
+        said(&self.call(Method::POST, "/console", &[], Some(json!({"command": command}))).await?)
+    }
+
     pub async fn accounts(&self, query: &str) -> Answer<Value> {
         self.call(Method::GET, "/accounts", &[("q", query)], None).await
     }
@@ -125,6 +148,13 @@ mod tests {
         assert!(parse(200, r#"{"admin":true}"#).is_ok());
         assert!(parse(200, "<html>a captive portal</html>").is_err());
         assert!(parse(200, "").is_err());
+    }
+
+    #[test]
+    fn a_refused_command_is_an_error() {
+        assert_eq!(said(&json!({"ok": true, "output": " done\n"})), Ok("done".into()));
+        assert_eq!(said(&json!({"ok": false, "output": "Player not found!"})), Err(Failure::Other("Player not found!".into())));
+        assert!(said(&json!({"output": "x"})).is_err());
     }
 
     #[test]
