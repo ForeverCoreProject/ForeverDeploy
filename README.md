@@ -245,12 +245,12 @@ client build and game data, and its own login server (3.3.5 uses `authserver`, n
 - **local**, in the same cluster's shape on this machine, with its own login and two realms or as a test realm of the
   live login ("Two ways to run it" below): `local/kind-eks.yml` describes it for
   [kind-eks](https://github.com/blairham/kind-eks) — the node groups, `gp3`, the NLB class, the RDS endpoint, the data bucket,
-  the ECR registry and game-data-sync's Pod Identity association, each served by a local stand-in, with your site's values filled in from
+  the ECR registry, the website's ALB Ingress and game-data-sync's Pod Identity association, each served by a local stand-in, with your site's values filled in from
   `site.env`. What differs is in `local/local.env`: `PUBLIC_ADDRESS`, the realm's own id and name on the login, and its
   auth database (the live one, through the login tunnel).
 
 ```sh
-brew install blairham/tap/kind-eks   # once (0.1.0 or later: brew upgrade kind-eks)
+brew install blairham/tap/kind-eks   # once (0.2.0 or later: brew upgrade kind-eks)
 make local-up       # cluster, ECR images, external objects, game data, databases, then kind-compose up
 make kc-ps KC_TARGET=local
 make local-down     # the services (and the login tunnel); the cluster, databases and data stay
