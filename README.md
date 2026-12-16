@@ -72,9 +72,12 @@ Secrets stay in `secrets.env` in your site folder (`MYSQL_ROOT_PASSWORD`, `DB_PA
 
 ## Forever Control
 
-`make app` builds and opens a macOS app (Tauri, `app/`) with three pages, for the live cluster or this machine's kind one:
+`make app` builds and opens a macOS app (Tauri, `app/`) with four pages, for the live cluster or this machine's kind one:
 
 - **Realms:** what runs, which version, who is online; start, stop and restart; add and remove a ruleset (below).
+- **Versions:** what `origin/main` pins for each realm, the login server, the website and the launcher, next to what is
+  released. Choosing other releases, newer or older, opens a pull request once their images are in the registry. Going back
+  does not undo what a newer server changed in the databases.
 - **Deploy:** the make targets above. It shows a target's diff, then applies it.
 - **Accounts:** find an account and set its level, on every realm or one. Needs a website with `/api/admin/accounts`
   (ForeverLauncher `docs/ADMIN_API.md`).
@@ -85,7 +88,8 @@ and `kubectl` with your cluster credentials, so those credentials are what prote
 It reaches the website through a `kubectl port-forward`, never over its public address, which may be plain HTTP.
 
 **What it refuses.** Applying something whose diff you have not been shown, or that changed since; applying to the live
-cluster from a checkout with uncommitted changes or not at `origin/main`. When players are online, or nobody can say (the
+cluster from a checkout with uncommitted changes or not at `origin/main`, or from one with realm groups while the server from
+before them still runs (a second one would start on the same databases). When players are online, or nobody can say (the
 website knows only the one realm it manages), it asks first.
 
 Its look is the launcher's: `make app-shared` takes the styles and artwork from the release in `LAUNCHER_TAG`. `make app-ca`

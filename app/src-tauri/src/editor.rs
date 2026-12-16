@@ -1,5 +1,6 @@
 //! Adding and removing rulesets: the repo's own tools/realm.py. A change to the repo is made in a worktree of its own
-//! at origin/main and ends as a pull request; nobody's checkout is touched, and nothing is deployed.
+//! at origin/main and ends as a pull request; nobody's checkout is touched, and nothing is deployed. versions.rs opens its
+//! pull requests the same way.
 
 use crate::run;
 use crate::site::Result;
@@ -88,7 +89,8 @@ pub async fn add(repo: &Path, wish: &Wish) -> Result<String> {
          After the merge: update the checkout, create its databases (Realms), then deploy `{}` (its port) and `{realm}`.",
         wish.name, wish.kind, wish.group
     );
-    propose(repo, &format!("realm-add-{}-{}", wish.group, wish.ruleset), &format!("realms: add {realm}"), &body, &wish.args("add")).await
+    let branch = format!("realm-add-{}-{}", wish.group, wish.ruleset);
+    propose(repo, &branch, &format!("realms: add {realm}"), &body, async |dir: &Path| script(dir, &wish.args("add")).await.map(|_| ())).await
 }
 
 pub async fn remove(repo: &Path, realm: &str) -> Result<String> {
@@ -98,18 +100,19 @@ pub async fn remove(repo: &Path, realm: &str) -> Result<String> {
          the realm from the cluster (Realms). Its databases, with the characters, stay."
     );
     let args = ["remove".into(), "--".into(), realm.to_string()];
-    propose(repo, &format!("realm-remove-{}", realm.replace('/', "-")), &format!("realms: remove {realm}"), &body, &args).await
+    let branch = format!("realm-remove-{}", realm.replace('/', "-"));
+    propose(repo, &branch, &format!("realms: remove {realm}"), &body, async |dir: &Path| script(dir, &args).await.map(|_| ())).await
 }
 
-/// Runs the script in a worktree and opens what it changed as a pull request; returns its address.
-async fn propose(repo: &Path, branch: &str, title: &str, body: &str, args: &[String]) -> Result<String> {
+/// Has `edit` change a worktree at origin/main and opens that as a pull request; returns its address.
+pub async fn propose(repo: &Path, branch: &str, title: &str, body: &str, edit: impl AsyncFnOnce(&Path) -> Result<()>) -> Result<String> {
     let scratch = Scratch::new(repo).await?;
     let made = async {
         let dir = &scratch.dir;
-        script(dir, args).await?;
+        edit(dir).await?;
         git(dir, &["switch", "--quiet", "-c", branch]).await?;
         let pushed = async {
-            git(dir, &["add", "-A", "realms", "k8s"]).await?;
+            git(dir, &["add", "-A"]).await?;
             git(dir, &["commit", "--quiet", "-m", title, "-m", body]).await?;
             git(dir, &["push", "--quiet", "origin", &format!("HEAD:refs/heads/{branch}")]).await?;
             let said = run::output("gh", &["pr", "create", "--base", "main", "--head", branch, "--title", title, "--body", body], Some(dir)).await?;

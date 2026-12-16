@@ -37,3 +37,6 @@ dialog form { display: grid; gap: 14px; }
 dialog h2, dialog p { margin: 0; }
 #type-text { white-space: pre-line; }
 .two { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.rows > .item > select { width: 210px; flex: none; padding: 6px 30px 6px 12px; font-size: 13px; }
+#versions-notes { display: grid; gap: 10px; }
+#versions-notes h3 { margin: 0; }
