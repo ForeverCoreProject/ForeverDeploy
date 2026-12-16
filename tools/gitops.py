@@ -116,6 +116,25 @@ def overlay(objects, base, site, kept):
     return out
 
 
+def settings_files(site_dir, app, objects):
+    """A realm's own settings on this site (the admin page's Settings tab changes them through pull requests): one
+    ConfigMap patch each for its forever-env and its overrides, in the site repo's settings/<group>/<ruleset>/. Made
+    empty when missing, and never rewritten, so the overlay can always name them.
+    Returns {file: its text when it has to be made, else None} and the overlay's patch paths."""
+    names = {o['metadata']['name']: o['metadata'].get('namespace') for o in objects if o['kind'] == 'ConfigMap'}
+    found, paths = {}, []
+    for base, kind in (('forever-env', 'its environment, over realm.env'), ('overrides', 'its worldserver.conf overrides, instead of overrides/worldserver.conf')):
+        name = next((n for n in names if n.startswith(base + '-') and n.count('-') == base.count('-') + 1), None)
+        if not name:
+            continue
+        path = site_dir / 'settings' / app / f'{base}.yaml'
+        found[path] = None if path.exists() else (
+            f'# {app}: {kind} (ForeverDeploy realms/). Written by the admin page\'s Settings tab, or by hand; empty: nothing changed.\n'
+            + to_yaml({'apiVersion': 'v1', 'kind': 'ConfigMap', 'metadata': {'name': name, 'namespace': names[name]}, 'data': {}}))
+        paths.append({'path': f'../../../settings/{app}/{base}.yaml'})
+    return found, paths
+
+
 def stage_of(app):
     """The Kargo stage that moves an app's server version; None: it has none (its version comes with the commit)."""
     if app in ('web', 'bots', 'admin'):
@@ -239,6 +258,10 @@ def write(args):
         objects = render(tree / path)
         target = out / 'apps' / app / 'kustomization.yaml'
         kustomization = overlay(objects, f'../../ForeverDeploy/{path}', site, kept_tags(target))
+        if path.count('/') == 3:    # a realm's world server: k8s/realms/<group>/<ruleset>
+            made, paths = settings_files(site_dir, app, objects)
+            files.update({f: text for f, text in made.items() if text is not None})
+            kustomization['patches'] = kustomization.get('patches', []) + paths
         files[target] = HEADER + to_yaml(kustomization)
         servers = [i['name'] for i in kustomization.get('images', []) if i['name'].endswith(SERVER_IMAGES)]
         stage = stage_of(app) if servers else None

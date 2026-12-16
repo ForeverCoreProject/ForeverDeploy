@@ -147,6 +147,19 @@ there is HTTPS:
 kubectl --context forever -n wow-forever-login port-forward svc/forever-admin 8001   # then http://localhost:8001
 ```
 
+Changing a realm's settings (rates, bots, chat model) from the page opens a pull request on your site repo:
+`make gitops` writes `settings/<group>-<ruleset>/forever-env.yaml` and `overrides.yaml` there, empty until something
+is changed, and names them in the realm's overlay. Your realm's own values belong there, not in a fork of this repo.
+For the page to open pull requests, create a fine-grained GitHub token for the site repo alone, with **Contents** and
+**Pull requests** read and write, and store it:
+
+```sh
+kubectl --context forever -n wow-forever-login create secret generic forever-admin-github --from-file=token=<file with the token>
+```
+
+Without it the Settings tab shows the settings and changes nothing. After merging, the Releases tab's Sync applies the
+change and a restart makes the realm read it.
+
 Signing in needs an account with security level 3 on all realms and an authenticator. Set one up with
 `make authenticator EMAIL=<account e-mail>`. The launcher does not support authenticators, so use an account kept for
 administration, not the one you play with.

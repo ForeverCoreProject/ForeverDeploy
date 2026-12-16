@@ -1,5 +1,6 @@
 # The admin page's rights, one Role per namespace it works in. In a realm group: see its world servers, pods and settings,
-# and patch a Deployment (a restart; the group's Deployments are its world servers). In argocd: read the applications.
+# and patch a Deployment (start, stop, restart; the group's Deployments are its world servers). In argocd: read the
+# applications and sync one.
 # In the Kargo project: read the stages and freight, and create promotions, which is all it can change there. Nothing
 # in kube-system or the login's own namespace, and no Secrets anywhere.
 apiVersion: rbac.authorization.k8s.io/v1
@@ -34,7 +35,8 @@ apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata: { name: forever-admin, namespace: argocd }
 rules:
-  - { apiGroups: ["argoproj.io"], resources: ["applications"], verbs: ["get", "list"] }
+  # patch: the Sync button (an operation on the application, as Argo CD's own UI starts one)
+  - { apiGroups: ["argoproj.io"], resources: ["applications"], verbs: ["get", "list", "patch"] }
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
