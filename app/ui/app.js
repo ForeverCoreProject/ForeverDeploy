@@ -336,6 +336,87 @@ $('choose-repo').addEventListener('click', async () => {
   if (repo) await working($('choose-repo'), '…', 'deploy-error', async () => { await invoke('set_repo', { repo }); await loadDeploy(); });
 });
 
+// ---- players
+
+async function loadPlayers() {
+  let p;
+  try {
+    p = await invoke('players');
+  } catch (e) {
+    $('players').replaceChildren();
+    $('players-summary').textContent = '';
+    $('players-info').hidden = true;
+    return showError('players-error', e);
+  }
+  showError('players-error', null);
+  $('players-summary').textContent = `${p.realm.name || 'The live realm'}, live: ${p.realm.online ? `${p.players.length} online, ${p.botsOnline} bots` : 'not running'}`;
+  $('players').replaceChildren(...p.players.map((name) => row('running', name, 'online',
+    rowButton('Kick…', () => moderate('kick', name)), rowButton('Ban…', () => moderate('ban', name)))));
+  $('players-info').hidden = !p.info;
+  $('players-info-text').textContent = p.info || '';
+}
+
+const order = (values) => invoke('order', { order: values });
+
+let moderating = null;
+
+function moderate(what, player) {
+  moderating = { do: what, player };
+  const ban = what === 'ban';
+  $('moderate-form').reset();
+  $('moderate-title').textContent = `${ban ? 'Ban' : 'Kick'} ${player}`;
+  $('moderate-text').textContent = ban ? 'Bans the whole account this character is on, and disconnects it.' : 'Disconnects this player. They can log in again at once.';
+  $('moderate-duration-row').hidden = !ban;
+  $('moderate-go').textContent = ban ? 'Ban' : 'Kick';
+  showError('moderate-error', null);
+  $('moderate').showModal();
+}
+
+$('moderate-form').addEventListener('submit', (ev) => {
+  ev.preventDefault();
+  working($('moderate-go'), '…', 'moderate-error', async () => {
+    const values = { ...moderating, reason: $('moderate-reason').value };
+    if (values.do === 'ban') values.duration = $('moderate-duration').value;
+    const said = await order(values);
+    $('moderate').close();
+    toast(said || `${values.player} was ${values.do === 'ban' ? 'banned' : 'kicked'}.`);
+    await loadPlayers();
+  });
+});
+
+function onOrder(form, run) {
+  $(form).addEventListener('submit', (ev) => {
+    ev.preventDefault();
+    working($(form).querySelector('[type=submit]'), '…', 'players-error', run);
+  });
+}
+
+onOrder('announce', async () => {
+  await order({ do: 'announce', text: $('announce-text').value });
+  $('announce-text').value = '';
+  toast('Sent.');
+});
+
+onOrder('countdown', async () => {
+  const minutes = Number($('countdown-minutes').value);
+  if (!await ask(`Restart the live realm in ${minutes === 60 ? '1 hour' : `${minutes} minute${minutes === 1 ? '' : 's'}`}? Everyone online is disconnected then.`, { title: 'Forever Control', kind: 'warning' })) return;
+  await order({ do: 'restart', minutes, reason: $('countdown-reason').value });
+  toast('The countdown has started.');
+  await loadPlayers();
+});
+
+$('countdown-cancel').addEventListener('click', () => working($('countdown-cancel'), '…', 'players-error', async () => {
+  toast(await order({ do: 'cancel_restart' }) || 'No restart was counting down.');
+  await loadPlayers();
+}));
+
+onOrder('unban', async () => {
+  toast(await order({ do: 'unban', player: $('unban-player').value }) || 'The ban is lifted.');
+  $('unban-player').value = '';
+});
+
+$('players-refresh').addEventListener('click', () => working($('players-refresh'), '…', 'players-error', loadPlayers));
+
 // ---- versions
 
 let pinned = null;   // what the repo pins and what is released, as last read
@@ -466,7 +547,7 @@ $('search').addEventListener('submit', (ev) => { ev.preventDefault(); if (!busy)
 
 // ---- the window
 
-const LOAD = { realms: loadRealms, versions: loadVersions, deploy: loadDeploy, accounts: loadAccounts };
+const LOAD = { realms: loadRealms, players: loadPlayers, versions: loadVersions, deploy: loadDeploy, accounts: loadAccounts };
 
 function show(name) {
   tab = name;

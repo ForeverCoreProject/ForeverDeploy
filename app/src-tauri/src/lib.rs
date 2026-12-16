@@ -7,6 +7,7 @@ mod auth;
 mod cluster;
 mod deploy;
 mod editor;
+mod players;
 mod run;
 mod site;
 mod tunnel;
@@ -522,6 +523,33 @@ async fn apply(app: AppHandle, state: State<'_, App>, id: String, force: bool) -
     Ok(DONE)
 }
 
+// ---------------------------------------------------------------------------------------------------- players
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Players {
+    realm: website::RealmStatus,
+    players: Vec<String>,
+    bots_online: u32,
+    /// `server info`: uptime, and the time left when a restart is counting down. None when the server does not answer.
+    info: Option<String>,
+}
+
+/// The live realm the website manages, whichever cluster is chosen: the only one it can send commands to.
+#[tauri::command]
+async fn players(app: AppHandle) -> Result<Players> {
+    let website = admin(&app, To::Look).await?;
+    let status = website.status().await.map_err(|f| failed(&app, f))?;
+    let info = if status.realm.online { website.console("server info").await.ok() } else { None };
+    Ok(Players { realm: status.realm, players: status.players, bots_online: status.bots_online, info })
+}
+
+#[tauri::command]
+async fn order(app: AppHandle, order: players::Order) -> Result<String> {
+    let website = admin(&app, To::Change).await?;
+    website.console(&order.command()?).await.map_err(|f| failed(&app, f))
+}
+
 // ---------------------------------------------------------------------------------------------------- accounts
 
 #[tauri::command]
@@ -548,7 +576,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             start, login, logout, show_login, set_context, set_repo, realms, act, deploys, diff, apply, accounts, set_level,
             ruleset_plan, ruleset_add, ruleset_remove, ruleset_databases, ruleset_retire, update_checkout,
-            versions, propose_versions
+            versions, propose_versions, players, order
         ])
         .setup(|app| {
             // the app's window is made hidden (tauri.conf.json); without a login its page asks for the login window

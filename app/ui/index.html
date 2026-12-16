@@ -12,6 +12,7 @@
       <img class="logo" src="shared/art/logo.svg" alt="" data-tauri-drag-region>
       <nav class="tabs" aria-label="Forever Control">
         <button class="tab on" type="button" data-tab="realms">Realms</button>
+        <button class="tab" type="button" data-tab="players">Players</button>
         <button class="tab" type="button" data-tab="versions">Versions</button>
         <button class="tab" type="button" data-tab="deploy">Deploy</button>
         <button class="tab" type="button" data-tab="accounts">Accounts</button>
@@ -39,6 +40,38 @@
         </header>
         <p class="error" id="realms-error" hidden></p>
         <div class="rows" id="realms-list"></div>
+      </div>
+    </section>
+
+    <section class="view view-server" id="view-players" hidden>
+      <div class="panel">
+        <header class="head"><div><h2>Players</h2><p class="muted" id="players-summary"></p></div>
+          <button class="btn small" type="button" id="players-refresh">Refresh</button></header>
+        <p class="error" id="players-error" hidden></p>
+        <div class="rows" id="players"></div>
+
+        <h3>Message to everyone</h3>
+        <form class="row" id="announce">
+          <input type="text" id="announce-text" required maxlength="150" placeholder="Shown in everyone's chat" aria-label="Message" autocomplete="off">
+          <button class="btn" type="submit">Send</button>
+        </form>
+
+        <h3>Restart with a countdown</h3>
+        <p class="muted small">The server warns everyone in chat, saves them and starts again with the same version and settings. It goes on if you close this app.</p>
+        <form class="row" id="countdown">
+          <select id="countdown-minutes" aria-label="Minutes"><option value="1">1 minute</option><option value="5" selected>5 minutes</option><option value="15">15 minutes</option><option value="30">30 minutes</option><option value="60">1 hour</option></select>
+          <input type="text" id="countdown-reason" required maxlength="150" value="maintenance" placeholder="Reason" aria-label="Reason" autocomplete="off">
+          <button class="btn" type="submit">Start countdown</button>
+          <button class="btn" type="button" id="countdown-cancel">Cancel restart</button>
+        </form>
+
+        <h3>Lift a ban</h3>
+        <form class="row" id="unban">
+          <input type="text" id="unban-player" required maxlength="12" placeholder="A character on the banned account" aria-label="Character" autocomplete="off" spellcheck="false">
+          <button class="btn" type="submit">Lift ban</button>
+        </form>
+
+        <div id="players-info" hidden><h3>Server</h3><pre class="srv-output diff" id="players-info-text"></pre></div>
       </div>
     </section>
 
@@ -118,6 +151,17 @@
       <label><span>Type <code id="type-word"></code> to go on</span><input type="text" id="typed" autocomplete="off" spellcheck="false"></label>
       <p class="error" id="type-error" hidden></p>
       <div class="do end"><button class="btn" type="button" data-close>Cancel</button><button class="btn danger" type="submit" id="type-go" disabled></button></div>
+    </form>
+  </dialog>
+
+  <dialog id="moderate">
+    <form id="moderate-form">
+      <h2 id="moderate-title"></h2>
+      <p class="muted" id="moderate-text"></p>
+      <label id="moderate-duration-row">For<select id="moderate-duration"><option value="1d">1 day</option><option value="7d">7 days</option><option value="30d">30 days</option><option value="-1">Ever, until lifted</option></select></label>
+      <label>Reason<input type="text" id="moderate-reason" required maxlength="150" autocomplete="off"></label>
+      <p class="error" id="moderate-error" hidden></p>
+      <div class="do end"><button class="btn" type="button" data-close>Cancel</button><button class="btn danger" type="submit" id="moderate-go"></button></div>
     </form>
   </dialog>
 
