@@ -93,7 +93,7 @@ class Stages(unittest.TestCase):
         self.assertNotIn('automated', app['spec']['syncPolicy'])
         self.assertIn('RespectIgnoreDifferences=true', app['spec']['syncPolicy']['syncOptions'])
         self.assertEqual(app['spec']['ignoreDifferences'][0]['jsonPointers'], ['/spec/replicas'])
-        self.assertEqual(app['metadata']['annotations'], {'kargo.akuity.io/authorized-stage': 'forever:live'})
+        self.assertEqual(app['metadata']['annotations'], {'kargo.akuity.io/authorized-stage': 'forever-releases:live'})
 
 
 class Apps(unittest.TestCase):
