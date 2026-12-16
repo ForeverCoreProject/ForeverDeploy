@@ -39,6 +39,61 @@ function ago(since) {
   return minutes < 2880 ? `${Math.floor(minutes / 60)} h` : `${Math.floor(minutes / 1440)} days`;
 }
 
+// ---- menus: every <select> is shown as the launcher's dropdown; the select stays, hidden, and holds the value
+
+function closeMenus(except) {
+  for (const d of document.querySelectorAll('.dropdown.open')) {
+    if (d === except) continue;
+    d.classList.remove('open');
+    d.querySelector('.dropdown-menu').hidden = true;
+    d.querySelector('.dropdown-button').setAttribute('aria-expanded', 'false');
+  }
+}
+
+function menu(select) {
+  if (select.dataset.menu) return;
+  select.dataset.menu = '1';
+  const label = el('span');
+  const button = el('button', { className: 'dropdown-button', type: 'button', ariaHasPopup: 'listbox', ariaExpanded: 'false', ariaLabel: select.ariaLabel || '' }, label);
+  const list = el('div', { className: 'dropdown-menu', role: 'listbox', hidden: true });
+  const box = el('div', { className: `dropdown ${select.className}` }, button, list);
+  select.after(box);
+  select.hidden = true;
+  const show = () => { label.textContent = select.selectedOptions[0]?.textContent ?? ''; };
+  button.addEventListener('click', () => {
+    const opening = !box.classList.contains('open');
+    closeMenus(box);
+    if (!opening) return closeMenus();
+    list.replaceChildren(...[...select.options].map((o) => {
+      const item = el('button', { className: `dropdown-item${o.selected ? ' on' : ''}`, type: 'button', role: 'option', textContent: o.textContent });
+      item.addEventListener('click', () => {
+        closeMenus();
+        if (select.value === o.value) return;
+        select.value = o.value;
+        select.dispatchEvent(new Event('change', { bubbles: true }));
+        select.dispatchEvent(new Event('input', { bubbles: true }));
+      });
+      return item;
+    }));
+    box.classList.add('open');
+    list.hidden = false;
+    button.setAttribute('aria-expanded', 'true');
+    list.querySelector('.on')?.scrollIntoView({ block: 'nearest' });
+  });
+  // the label follows the select however its value changes: a pick, code, a form reset, new options
+  const own = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value');
+  Object.defineProperty(select, 'value', { get: () => own.get.call(select), set: (v) => { own.set.call(select, v); show(); } });
+  select.addEventListener('change', show);
+  select.form?.addEventListener('reset', () => setTimeout(show));
+  new MutationObserver(show).observe(select, { childList: true, subtree: true, attributes: true });
+  show();
+}
+
+document.addEventListener('click', (ev) => { if (!ev.target.closest('.dropdown')) closeMenus(); });
+document.addEventListener('keydown', (ev) => { if (ev.key === 'Escape') closeMenus(); });
+new MutationObserver(() => document.querySelectorAll('select:not([data-menu])').forEach(menu)).observe(document.body, { childList: true, subtree: true });
+document.querySelectorAll('select').forEach(menu);
+
 // one slow command at a time, with every button off meanwhile
 async function working(button, text, errorId, run) {
   if (busy) return;

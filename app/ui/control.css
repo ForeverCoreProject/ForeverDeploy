@@ -61,5 +61,11 @@ details.realm-card dl { display: grid; grid-template-columns: 110px 1fr; gap: 6p
 details.realm-card dt { color: var(--muted); }
 details.realm-card dd { margin: 0; user-select: text; overflow-wrap: anywhere; }
 details.realm-card > .do { padding: 0 14px 14px 32px; flex-wrap: wrap; }
-.cluster select { padding-left: 30px; background-image: radial-gradient(circle at 14px 50%, var(--ok) 0 4px, transparent 5px); }
-.cluster.live select { background-image: radial-gradient(circle at 14px 50%, var(--warn) 0 4px, transparent 5px); }
+/* the launcher's dropdowns (shared/style.css), sized for this app */
+.cluster .dropdown { width: 190px; }
+.cluster .dropdown-button { height: 34px; padding: 0 12px; font-size: 13px; font-weight: 600; }
+.cluster.live .dropdown-button { border-color: rgba(240, 181, 74, 0.6); color: var(--warn); }
+.rows > .item > .dropdown, #countdown .dropdown { width: 210px; flex: none; }
+#countdown .dropdown { width: 140px; }
+.cluster .dropdown-button, .levels .dropdown-button, .rows .dropdown-button, #countdown .dropdown-button { min-height: 0; height: 34px; padding: 0 12px; font-size: 13px; }
+dialog { overflow: visible; }
