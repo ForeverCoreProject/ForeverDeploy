@@ -12,6 +12,7 @@
       <img class="logo" src="shared/art/logo.svg" alt="" data-tauri-drag-region>
       <nav class="tabs" aria-label="Forever Control">
         <button class="tab on" type="button" data-tab="realms">Realms</button>
+        <button class="tab" type="button" data-tab="versions">Versions</button>
         <button class="tab" type="button" data-tab="deploy">Deploy</button>
         <button class="tab" type="button" data-tab="accounts">Accounts</button>
       </nav>
@@ -38,6 +39,20 @@
         </header>
         <p class="error" id="realms-error" hidden></p>
         <div class="rows" id="realms-list"></div>
+      </div>
+    </section>
+
+    <section class="view view-server" id="view-versions" hidden>
+      <div class="panel">
+        <header class="head"><div><h2>Versions</h2>
+          <p class="muted">What the repo pins for every cluster. A change opens a pull request; nothing is deployed until you merge it and deploy.</p></div>
+          <button class="btn primary" type="button" id="versions-go" disabled>Open pull request</button>
+        </header>
+        <p class="error" id="versions-error" hidden></p>
+        <p class="notice" id="versions-back" hidden>Going back does not undo what the newer server changed in the databases.</p>
+        <p class="notice" id="versions-launcher" hidden>Players who already have the newer launcher keep it.</p>
+        <div class="rows" id="versions"></div>
+        <div id="versions-notes" hidden><h3>What changes</h3><pre class="srv-output diff" id="versions-text"></pre></div>
       </div>
     </section>
 
