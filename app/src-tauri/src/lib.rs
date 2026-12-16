@@ -259,8 +259,10 @@ fn gone(w: &Workload, known: &[site::Realm]) -> Option<String> {
 async fn realms(app: AppHandle, state: State<'_, App>) -> Result<Realms> {
     let website = admin(&app, To::Look).await?;
     let context = state.context();
-    let known = site::realms(&state.repo());
-    let workloads = cluster::workloads(&context, &known).await?;
+    let repo = state.repo();
+    let known = site::realms(&repo);
+    let mut workloads = cluster::workloads(&context, &known).await?;
+    cluster::pin(&mut workloads, &known, &repo);
     let here = |r: &&site::Realm| r.enabled && r.id.contains('/') && !workloads.iter().any(|w| w.namespace == r.namespace && w.name == r.workload);
     let missing = known.iter().filter(here).cloned().collect();
     let gone = workloads.iter().filter_map(|w| gone(w, &known)).collect();
@@ -466,6 +468,17 @@ struct Diff {
     objects: Vec<deploy::Object>,
     /// Applying it restarts a world server.
     restarts: bool,
+    /// What applying it would replace that is not what the checkout pins.
+    replaces: Vec<String>,
+}
+
+/// The workloads a diff changes that run something other than what the checkout pins.
+async fn replaced(repo: &std::path::Path, context: &str, objects: &[deploy::Object]) -> Result<Vec<Workload>> {
+    let known = site::realms(repo);
+    let mut workloads = cluster::workloads(context, &known).await?;
+    cluster::pin(&mut workloads, &known, repo);
+    let changed = |w: &Workload| objects.iter().any(|o| o.namespace == w.namespace && o.name == w.name && o.kind == w.kind);
+    Ok(workloads.into_iter().filter(|w| changed(w) && w.drifted()).collect())
 }
 
 fn target(repo: &std::path::Path, id: &str) -> Result<Target> {
@@ -484,7 +497,8 @@ async fn diff(app: AppHandle, state: State<'_, App>, id: String) -> Result<Diff>
     let text = deploy::diff(&repo, &context, &target).await?;
     state.reviews.lock().unwrap().insert(key, Review { commit, fingerprint: deploy::fingerprint(&text) });
     let objects = deploy::objects(&text);
-    Ok(Diff { empty: deploy::is_empty(&text), restarts: objects.iter().any(deploy::Object::is_world), objects, text })
+    let replaces = replaced(&repo, &context, &objects).await?.iter().map(Workload::replaced).collect();
+    Ok(Diff { empty: deploy::is_empty(&text), restarts: objects.iter().any(deploy::Object::is_world), replaces, objects, text })
 }
 
 #[tauri::command]
@@ -507,12 +521,17 @@ async fn apply(app: AppHandle, state: State<'_, App>, id: String, force: bool) -
         return Err("The changes are no longer the ones you read. Look at the diff again.".into());
     }
     let changed = deploy::objects(&now);
-    if !force && changed.iter().any(deploy::Object::is_world) {
-        let workloads = cluster::workloads(&context, &site::realms(&repo)).await?;
-        let worlds: Vec<&Workload> = workloads.iter().filter(|w| changed.iter().any(|o| o.is_world() && o.namespace == w.namespace && o.name == w.name)).collect();
-        let players = website.status().await.ok().map(|s| s.players);
-        if let Some(confirm) = warning(&context, &worlds, players.as_deref()) {
-            return Ok(Outcome { done: false, confirm: Some(confirm) });
+    if !force {
+        // everything to confirm, in one question
+        let mut says: Vec<String> = replaced(&repo, &context, &changed).await?.iter().map(Workload::replaced).collect();
+        if changed.iter().any(deploy::Object::is_world) {
+            let workloads = cluster::workloads(&context, &site::realms(&repo)).await?;
+            let worlds: Vec<&Workload> = workloads.iter().filter(|w| changed.iter().any(|o| o.is_world() && o.namespace == w.namespace && o.name == w.name)).collect();
+            let players = website.status().await.ok().map(|s| s.players);
+            says.extend(warning(&context, &worlds, players.as_deref()));
+        }
+        if !says.is_empty() {
+            return Ok(Outcome { done: false, confirm: Some(says.join("\n")) });
         }
     }
     state.reviews.lock().unwrap().remove(&key);
@@ -605,7 +624,7 @@ mod tests {
     fn world(title: &str, state: &'static str, managed: bool) -> Workload {
         Workload {
             role: "world", title: title.into(), realm: String::new(), namespace: "n".into(), name: "world-x".into(), kind: "Deployment".into(),
-            state, version: String::new(), restarts: 0, since: None, managed,
+            state, version: String::new(), restarts: 0, since: None, managed, pinned: String::new(),
         }
     }
 
@@ -620,6 +639,17 @@ mod tests {
         assert!(warning(LIVE, &[&main, &pvp], Some(nobody)).unwrap().contains("PvP"), "the website knows only its own realm");
         assert_eq!(warning(LIVE, &[&world("Forever", "stopped", true)], None), None);
         assert_eq!(warning(LOCAL, &[&pvp], None), None);
+    }
+
+    #[test]
+    fn a_test_build_is_not_what_is_pinned() {
+        let mut w = world("PTR", "running", false);
+        assert!(!w.drifted(), "nothing pinned, nothing to say");
+        w.pinned = "v1".into();
+        w.version = "v1".into();
+        assert!(!w.drifted());
+        w.version = "local-landing1".into();
+        assert!(w.drifted() && w.replaced().contains("runs local-landing1, not v1"));
     }
 
     #[test]

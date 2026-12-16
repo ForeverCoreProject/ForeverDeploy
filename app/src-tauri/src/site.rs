@@ -70,7 +70,7 @@ pub fn parse_env(text: &str) -> BTreeMap<String, String> {
     text.lines().filter(|l| !l.trim_start().starts_with('#')).filter_map(pair).collect()
 }
 
-fn read_env(path: &Path) -> BTreeMap<String, String> {
+pub fn read_env(path: &Path) -> BTreeMap<String, String> {
     std::fs::read_to_string(path).map(|t| parse_env(&t)).unwrap_or_default()
 }
 
@@ -149,6 +149,19 @@ fn folders(dir: &Path) -> Vec<String> {
         entries.filter(|e| e.path().is_dir()).filter_map(|e| e.file_name().into_string().ok()).filter(|n| !n.starts_with('.')).collect();
     names.sort();
     names
+}
+
+/// What the checkout pins for what is not a realm: by workload role (login, website, bots).
+pub fn shared_pins(repo: &Path) -> BTreeMap<&'static str, String> {
+    let shared = read_env(&repo.join("versions.env"));
+    let flavor = read_env(&repo.join("flavors/forever/versions.env"));
+    let mut pins = BTreeMap::new();
+    for (role, value) in [("login", flavor.get("BNETSERVER_TAG")), ("website", shared.get("WEB_TAG")), ("bots", shared.get("OLLAMA_TAG"))] {
+        if let Some(v) = value.filter(|v| !v.is_empty()) {
+            pins.insert(role, v.clone());
+        }
+    }
+    pins
 }
 
 /// Something `make` can diff and apply on its own.

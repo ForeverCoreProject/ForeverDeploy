@@ -24,6 +24,31 @@ pub struct Workload {
     pub since: Option<String>,
     /// A world server the website manages: it knows this one's players.
     pub managed: bool,
+    /// The version the checkout pins for it; empty when it pins none.
+    pub pinned: String,
+}
+
+impl Workload {
+    /// It runs something other than what the checkout pins, such as a test build: a deploy would replace it.
+    pub fn drifted(&self) -> bool {
+        !self.pinned.is_empty() && self.version != self.pinned
+    }
+
+    /// What to say before a deploy replaces it.
+    pub fn replaced(&self) -> String {
+        format!("{} runs {}, not {} as this checkout pins. Applying puts {} back, and a test build running there is gone.", self.title, self.version, self.pinned, self.pinned)
+    }
+}
+
+/// Fills in what the checkout at `repo` pins for each workload.
+pub fn pin(workloads: &mut [Workload], realms: &[Realm], repo: &std::path::Path) {
+    let shared = crate::site::shared_pins(repo);
+    for w in workloads {
+        w.pinned = match w.role {
+            "world" => realms.iter().find(|r| r.id == w.realm).map(|r| r.version.clone()).unwrap_or_default(),
+            role => shared.get(role).cloned().unwrap_or_default(),
+        };
+    }
 }
 
 fn role(namespace: &str, name: &str) -> Option<&'static str> {
@@ -73,6 +98,7 @@ pub fn read(list: &Value, realms: &[Realm]) -> Vec<Workload> {
             version: image.rsplit_once(':').map(|(_, tag)| tag.to_string()).unwrap_or(image),
             restarts,
             since,
+            pinned: String::new(),
         });
     }
     let order = |r: &str| ["world", "login", "website", "bots"].iter().position(|x| *x == r);
