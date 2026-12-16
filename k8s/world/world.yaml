@@ -1,0 +1,117 @@
+# One world server and its bot-bridge sidecar: a realm (k8s/realms/<group>/<ruleset>) is this base with its own name
+# suffix (world-normal, world-pvp, ...), settings and port, in its group's namespace. The game data volume is the group's
+# (k8s/game-data): ReadWriteOnce, so every world server of a group runs on the node holding it.
+apiVersion: v1
+kind: Service
+metadata: { name: world }
+spec:
+  selector: { app: world }
+  # SOAP for the website (account creation). Players reach the world port through the group's game load balancer.
+  ports:
+    - { name: soap, port: 7878, targetPort: soap }
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata: { name: bot-bridge }
+spec:
+  accessModes: [ReadWriteOnce]
+  resources: { requests: { storage: 1Gi } }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: world }
+spec:
+  replicas: 1
+  strategy: { type: Recreate }
+  selector: { matchLabels: { app: world } }
+  template:
+    metadata:
+      labels: { app: world, forever.game/data: "true" }
+    spec:
+      terminationGracePeriodSeconds: 120
+      affinity:
+        podAffinity:
+          # beside the group's other world servers: they share its ReadWriteOnce game data volume (matchExpressions,
+          # which a realm's own labels leave alone)
+          requiredDuringSchedulingIgnoredDuringExecution:
+            - topologyKey: kubernetes.io/hostname
+              labelSelector:
+                matchExpressions: [{ key: forever.game/data, operator: In, values: ["true"] }]
+      initContainers:
+        - name: wait-for-data
+          image: SITE_REGISTRY/forever-trinitycore:from-versions-env
+          command: ["sh", "-c", "until [ -f /opt/trinitycore/data/.forever-data-synced ]; do echo 'waiting for the game-data-sync Job'; sleep 10; done; echo \"game data synced $(cat /opt/trinitycore/data/.forever-data-synced)\""]
+          volumeMounts:
+            - { name: data, mountPath: /opt/trinitycore/data, readOnly: true }
+          resources:
+            requests: { cpu: 10m, memory: 16Mi }
+            limits: { memory: 64Mi }
+      containers:
+        - name: worldserver
+          image: SITE_REGISTRY/forever-trinitycore:from-versions-env
+          imagePullPolicy: IfNotPresent
+          args: ["worldserver"]
+          stdin: true
+          tty: true
+          envFrom: [{ configMapRef: { name: forever-env } }]
+          env:
+            - { name: SOAP_ENABLED, value: "1" }
+            - { name: PACKET_LOG, value: "0" }
+            - name: DB_PASSWORD
+              valueFrom: { secretKeyRef: { name: forever-secrets, key: DB_PASSWORD } }
+          # the world port: number and name are the realm's (its WORLD_PORT, and world-<ruleset> for the game NLB)
+          ports:
+            - { containerPort: 8085, name: world }
+            - { containerPort: 7878, name: soap }
+          # m7g.xlarge: the world server peaks at ~6.8 GB with the bots
+          resources:
+            requests: { cpu: "1", memory: 7Gi }
+            limits: { memory: 10Gi }
+          volumeMounts:
+            - { name: data, mountPath: /opt/trinitycore/data, readOnly: true }
+            - { name: overrides, mountPath: /opt/trinitycore/overrides, readOnly: true }
+            - { name: logs, mountPath: /opt/trinitycore/logs }
+            - { name: bridge, mountPath: /opt/trinitycore/bridge }
+        # bot chat: reads the world server's bridge folder (BOT_BRIDGE=1) and asks bot-chat in the bots namespace
+        - name: bot-bridge
+          image: SITE_REGISTRY/forever-bot-bridge:from-versions-env
+          envFrom: [{ configMapRef: { name: forever-env } }]
+          args: ["/bridge", "--url", "$(BOT_BRIDGE_URL)", "--model", "$(BOT_BRIDGE_MODEL)", "--keep-alive", "server"]
+          resources:
+            requests: { cpu: 50m, memory: 64Mi }
+            limits: { memory: 256Mi }
+          volumeMounts:
+            - { name: bridge, mountPath: /bridge }
+      volumes:
+        - { name: data, persistentVolumeClaim: { claimName: game-data } }
+        - { name: overrides, configMap: { name: overrides } }
+        - { name: logs, emptyDir: {} }
+        - { name: bridge, persistentVolumeClaim: { claimName: bot-bridge } }
+---
+# Sets the realm online in auth.realmlist every minute (a world server that stopped uncleanly leaves it offline)
+apiVersion: batch/v1
+kind: CronJob
+metadata: { name: realm-keep-online }
+spec:
+  schedule: "* * * * *"
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 0
+  failedJobsHistoryLimit: 0
+  jobTemplate:
+    spec:
+      ttlSecondsAfterFinished: 0
+      template:
+        spec:
+          restartPolicy: Never
+          containers:
+            - name: set-online
+              image: mysql:from-versions-env
+              imagePullPolicy: IfNotPresent
+              envFrom: [{ configMapRef: { name: forever-env } }]
+              command: ["sh", "-c", "MYSQL_PWD=\"$DB_PASSWORD\" mysql -h\"$DB_HOST\" -u\"$DB_USER\" -e \"UPDATE auth.realmlist SET flag=0 WHERE id=$REALM_ID AND flag<>0;\""]
+              env:
+                - name: DB_PASSWORD
+                  valueFrom: { secretKeyRef: { name: forever-secrets, key: DB_PASSWORD } }
+              resources:
+                requests: { cpu: 10m, memory: 64Mi }
+                limits: { memory: 256Mi }

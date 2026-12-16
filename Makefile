@@ -1,11 +1,14 @@
 # Forever deploy: every flavor, realm, website and launcher version, from this repo.
 # Nothing here builds images (ForeverCore and ForeverLauncher do); everything here deploys them.
 #
-#   make diff            what an apply would change, every realm and the website (read-only)
-#   make apply           diff, confirm, apply every realm and the website
-#   make realm-diff      one realm (REALM=forever by default)
+#   make diff            what an apply would change: the login, bots, every realm group and realm, the website
+#   make apply           diff, confirm, apply all of it (CONTEXT=kind-forever: the same on this machine's kind cluster)
+#   make realm-diff      one realm (REALM=forever/normal by default) or one realm group's shared parts (REALM=forever)
 #   make realm-apply     one realm; a world server restart kicks its players: check who is online first
+#   make realm-jobs      a realm group's one-shot Jobs (REALM=forever: game-data-sync)
 #   make realm-pull      copy settings edited in the cluster (admin API, Bots tab, news) back into the repo
+#   SERVER_TAG=<tag>     with CONTEXT=kind-forever: try a server build (every world server and bnetserver at <tag>)
+#   make secrets-copy    the realms' Secret (forever-secrets) from the namespace forever into each realm namespace
 #   make web-diff        the website only
 #   make web-apply
 #   make login-diff      the central login's shared parts (k8s/login: the way in for realms outside the cluster)
@@ -24,8 +27,8 @@ SHELL        := /bin/bash
 .SHELLFLAGS  := -eu -o pipefail -c
 CONTEXT      ?= forever
 NAMESPACE    ?= forever
-REALM        ?= forever
-FLAVOR       := $(shell sed -n 's/^FLAVOR=//p' realms/$(REALM)/realm.env)
+REALM        ?= forever/normal
+FLAVOR       := $(shell sed -n 's/^FLAVOR=//p' realms/$(REALM)/realm.env 2>/dev/null)
 # Your site: the account-specific values (site.env), the passwords (secrets.env) and terraform's backend and
 # variables (backend.hcl, terraform.tfvars), all outside git. Templates: *.example in this repo (README, "Your site").
 SITE_DIR     ?= $(HOME)/.config/forever/eks
@@ -38,7 +41,15 @@ NO_TOKENS    := { o=$$(cat); if printf '%s' "$$o" | grep -qo 'SITE_[A-Z_]*'; the
                   echo "site.env is missing: $$(printf '%s' "$$o" | grep -o 'SITE_[A-Z_]*' | sort -u | tr '\n' ' ')" >&2; exit 1; fi; \
                   printf '%s\n' "$$o"; }
 KUSTOMIZE    = kubectl kustomize --load-restrictor LoadRestrictionsNone
-RENDER       = render_() { $(KUSTOMIZE) "$$1" | $(SUBST) | $(NO_TOKENS); }; render_
+# SERVER_TAG=<tag>: every world server and bnetserver image at that tag instead of versions.env's, to try a build on
+# this machine's kind cluster (CONTEXT=kind-forever only: what runs live is what versions.env says)
+SERVER_TAG   ?=
+ifneq ($(SERVER_TAG),)
+ifneq ($(CONTEXT),kind-forever)
+$(error SERVER_TAG is for CONTEXT=kind-forever only; live versions come from versions.env)
+endif
+endif
+RENDER       = render_() { $(KUSTOMIZE) "$$1" | $(SUBST) | $(NO_TOKENS) $(if $(SERVER_TAG),| sed -E 's\#(/forever-trinitycore):[^ "]+\#\1:$(SERVER_TAG)\#'); }; render_
 KUBECTL      := kubectl --context $(CONTEXT) -n $(NAMESPACE)
 # Jobs are one-shots (immutable, and re-running game-data-sync re-copies the game data): never in a normal apply
 NO_JOBS      := yq 'select(.kind != "Job")'
@@ -47,22 +58,34 @@ ONLY_JOBS    := yq 'select(.kind == "Job")'
 ENV_SOURCES  := versions.env flavors/$(FLAVOR)/versions.env flavors/$(FLAVOR)/flavor.env \
                 realms/$(REALM)/versions.env realms/$(REALM)/realm.env
 ENV_FILES    = $(foreach f,$(ENV_SOURCES),--env-file build/env/$(subst /,_,$(f))) --env-file $(SITE) --env-file $(SECRETS)
-# Realms with ENABLED=0 in their realm.env are stubs: described here, never rendered, diffed or applied
-REALMS       := $(foreach r,$(notdir $(patsubst %/,%,$(wildcard realms/*/))),$(if $(shell grep -qx 'ENABLED=0' realms/$(r)/realm.env && echo off),,$(r)))
-STUBS        := $(filter-out $(REALMS),$(notdir $(patsubst %/,%,$(wildcard realms/*/))))
+# A realm is realms/<group>/<ruleset>/ (realm.env, overrides/, versions.env): world server world-<ruleset> in the
+# namespace realm-<group>. Realms with ENABLED=0 in their realm.env are stubs: described, never rendered or applied.
+REALMS       := $(foreach f,$(wildcard realms/*/*/realm.env),$(if $(shell grep -qx 'ENABLED=0' $(f) && echo off),,$(patsubst realms/%/realm.env,%,$(f))))
+GROUPS       := $(sort $(foreach r,$(REALMS),$(firstword $(subst /, ,$(r)))))
+STUBS        := $(patsubst realms/%/realm.env,%,$(foreach f,$(wildcard realms/*/realm.env realms/*/*/realm.env),$(if $(shell grep -qx 'ENABLED=0' $(f) && echo on),$(f))))
+# the realms' objects carry their own namespaces
+RKUBECTL     := kubectl --context $(CONTEXT)
+REALM_GROUP   = $(firstword $(subst /, ,$(REALM)))
+REALM_RULESET = $(word 2,$(subst /, ,$(REALM)))
 
 export AWS_PROFILE AWS_REGION
 
-build/site.sed: $(SITE)
+# Rebuilt on every run: with CONTEXT=kind-forever, local/site.env's addresses (127.0.0.1) come first and win
+build/site.sed: $(SITE) FORCE
 	@test -f $(SITE) || { echo "no $(SITE): copy site.env.example there and fill it in" >&2; exit 1; }
-	@mkdir -p build && sed -n 's/^\(SITE_[A-Z_]*\)=\(.*\)$$/s|\1|\2|g/p' $(SITE) > $@
+	@mkdir -p build && { $(if $(filter kind-forever,$(CONTEXT)),sed -n 's/^\(SITE_[A-Z_]*\)=\(.*\)$$/s|\1|\2|g/p' local/site.env;) \
+	  sed -n 's/^\(SITE_[A-Z_]*\)=\(.*\)$$/s|\1|\2|g/p' $(SITE); } > $@.tmp && \
+	  { cmp -s $@.tmp $@ && rm $@.tmp || mv $@.tmp $@; }
+
+.PHONY: FORCE
+FORCE:
 
 .PHONY: site-env
 site-env: build/site.sed
 	@mkdir -p build/env
 	@for f in $(ENV_SOURCES); do $(SUBST) $$f > build/env/$$(echo $$f | tr / _); done
 
-.PHONY: help render diff apply realm-diff realm-apply realm-jobs realm-pull web-diff web-apply versions \
+.PHONY: help render diff apply realm-diff realm-apply realm-jobs realm-pull secrets-copy web-diff web-apply versions \
         tf-init tf-plan tf-apply compose-config compose-up compose-down kc-dry-run login-diff login-apply bots-diff bots-apply bots-jobs bots-move
 
 help:
@@ -70,44 +93,54 @@ help:
 
 render: build/site.sed
 	@mkdir -p build
-	@for r in $(REALMS); do $(RENDER) k8s/realms/$$r > build/realm-$$r.yaml; echo build/realm-$$r.yaml; done
+	@for r in $(GROUPS) $(REALMS); do f=build/realm-$$(echo $$r | tr / -).yaml; $(RENDER) k8s/realms/$$r > $$f; echo $$f; done
 	@$(RENDER) k8s/web > build/web.yaml; echo build/web.yaml
 	@$(RENDER) k8s/login > build/login.yaml; echo build/login.yaml
 	@$(RENDER) k8s/bots > build/bots.yaml; echo build/bots.yaml
 	@$(SUBST) k8s/jobs/rds-init.yaml | $(NO_TOKENS) > build/rds-init.yaml; echo build/rds-init.yaml
 
-diff: web-diff login-diff bots-diff
-	@for r in $(REALMS); do $(MAKE) --no-print-directory realm-diff REALM=$$r; done
+diff: login-diff bots-diff
+	@for r in $(GROUPS) $(REALMS); do $(MAKE) --no-print-directory realm-diff REALM=$$r; done
+	@$(MAKE) --no-print-directory web-diff
 
 apply: diff
 	@read -r -p "Apply all of the above to $(CONTEXT)? [y/N] " a; [ "$$a" = y ]
-	@for r in $(REALMS); do $(MAKE) --no-print-directory realm-apply REALM=$$r CONFIRMED=1; done
-	@$(MAKE) --no-print-directory web-apply CONFIRMED=1
 	@$(MAKE) --no-print-directory login-apply CONFIRMED=1
 	@$(MAKE) --no-print-directory bots-apply CONFIRMED=1
+	@for r in $(GROUPS) $(REALMS); do $(MAKE) --no-print-directory realm-apply REALM=$$r CONFIRMED=1; done
+	@$(MAKE) --no-print-directory web-apply CONFIRMED=1
 
 # --- realms ----------------------------------------------------------------------------------------------------------
 realm-diff: build/site.sed
-	@! grep -qx 'ENABLED=0' realms/$(REALM)/realm.env || { echo "realm $(REALM) is a stub (ENABLED=0)"; exit 1; }
-	@echo "== realm $(REALM) (flavor $(FLAVOR))"
-	@$(RENDER) k8s/realms/$(REALM) | $(NO_JOBS) | $(KUBECTL) diff -f - || [ $$? -eq 1 ]
+	@! grep -qsx 'ENABLED=0' realms/$(REALM)/realm.env || { echo "realm $(REALM) is a stub (ENABLED=0)"; exit 1; }
+	@echo "== $(if $(REALM_RULESET),realm $(REALM) (world-$(REALM_RULESET)),realm group $(REALM): its shared parts) in realm-$(REALM_GROUP)"
+	@if kubectl --context $(CONTEXT) get namespace realm-$(REALM_GROUP) >/dev/null 2>&1; then \
+	  $(RENDER) k8s/realms/$(REALM) | $(NO_JOBS) | $(RKUBECTL) diff -f - || [ $$? -eq 1 ]; \
+	else echo "namespace realm-$(REALM_GROUP) does not exist yet; an apply creates all of:"; \
+	  $(RENDER) k8s/realms/$(REALM) | $(NO_JOBS) | yq '"  " + .kind + " " + .metadata.name' | grep -v '^---$$'; fi
 
 realm-apply: build/site.sed
-	@! grep -qx 'ENABLED=0' realms/$(REALM)/realm.env || { echo "realm $(REALM) is a stub (ENABLED=0)"; exit 1; }
-	@[ -n "$${CONFIRMED:-}" ] || { $(MAKE) --no-print-directory realm-diff; read -r -p "Apply realm $(REALM)? [y/N] " a; [ "$$a" = y ]; }
-	@$(RENDER) k8s/realms/$(REALM) | $(NO_JOBS) | $(KUBECTL) apply -f -
+	@! grep -qsx 'ENABLED=0' realms/$(REALM)/realm.env || { echo "realm $(REALM) is a stub (ENABLED=0)"; exit 1; }
+	@[ -n "$${CONFIRMED:-}" ] || { $(MAKE) --no-print-directory realm-diff; read -r -p "Apply $(REALM)? [y/N] " a; [ "$$a" = y ]; }
+	@$(RENDER) k8s/realms/$(REALM) | $(NO_JOBS) | $(RKUBECTL) apply -f -
 
-# Re-runs the realm's one-shot Jobs (game-data-sync); JOB=<name> for one. A Job is immutable, so the
-# old one is replaced.
+# Re-runs a realm group's one-shot Jobs (REALM=forever: game-data-sync); JOB=<name> for one. A Job is immutable, so
+# the old one is replaced.
 realm-jobs: build/site.sed
 	@mkdir -p build
-	@$(RENDER) k8s/realms/$(REALM) | $(ONLY_JOBS) | yq 'select("$(JOB)" == "" or .metadata.name == "$(JOB)")' > build/jobs.yaml
-	@for j in $$(yq '.metadata.name' build/jobs.yaml | grep -v '^---$$'); do $(KUBECTL) delete job "$$j" --ignore-not-found; done
-	@$(KUBECTL) apply -f build/jobs.yaml
+	@$(RENDER) k8s/realms/$(REALM_GROUP) | $(ONLY_JOBS) | yq 'select("$(JOB)" == "" or .metadata.name == "$(JOB)")' > build/jobs.yaml
+	@for j in $$(yq '.metadata.name' build/jobs.yaml | grep -v '^---$$'); do $(RKUBECTL) -n realm-$(REALM_GROUP) delete job "$$j" --ignore-not-found; done
+	@$(RKUBECTL) apply -f build/jobs.yaml
+
+# The realms' database password: created by hand in the namespace forever (README, "Your site"), copied from there
+secrets-copy:
+	@for g in $(GROUPS); do \
+	  $(KUBECTL) get secret forever-secrets -o json | jq '{apiVersion, kind, type, data, metadata: {name: .metadata.name}}' | \
+	    $(RKUBECTL) -n realm-$$g apply -f - >/dev/null && echo "forever-secrets in realm-$$g"; done
 
 realm-pull:
-	@$(KUBECTL) get cm overrides -o json | jq -j '.data["worldserver.conf"]' > realms/$(REALM)/overrides/worldserver.conf
-	@m=$$($(KUBECTL) get cm forever-env -o json | jq -r '.data.BOT_BRIDGE_MODEL'); \
+	@$(RKUBECTL) -n realm-$(REALM_GROUP) get cm overrides-$(REALM_RULESET) -o json | jq -j '.data["worldserver.conf"]' > realms/$(REALM)/overrides/worldserver.conf
+	@m=$$($(RKUBECTL) -n realm-$(REALM_GROUP) get cm forever-env-$(REALM_RULESET) -o json | jq -r '.data.BOT_BRIDGE_MODEL'); \
 	  sed -i '' "s|^BOT_BRIDGE_MODEL=.*|BOT_BRIDGE_MODEL=$$m|" realms/$(REALM)/realm.env
 	@$(KUBECTL) get cm forever-breaking-news -o json | jq -j '.data["breaking_news.txt"]' > website/breaking-news.txt
 	@git status --short realms/$(REALM) website
@@ -158,7 +191,7 @@ bots-move: build/site.sed
 	$(BOTS_KUBECTL) wait --for=condition=complete job/bot-chat-pull --timeout=30m
 	@# a Service cannot change from ClusterIP to ExternalName in place
 	$(KUBECTL) delete service bot-chat
-	$(RENDER) k8s/realms/forever | yq 'select(.kind == "Service" and .metadata.name == "bot-chat")' | $(KUBECTL) apply -f -
+	$(RENDER) k8s/login | yq 'select(.kind == "Service" and .metadata.name == "bot-chat")' | $(KUBECTL) apply -f -
 	$(KUBECTL) delete deployment bot-chat --ignore-not-found
 	$(KUBECTL) delete job bot-chat-pull --ignore-not-found
 	$(KUBECTL) delete pvc bot-chat-models --ignore-not-found

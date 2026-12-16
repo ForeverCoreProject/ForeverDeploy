@@ -1,7 +1,10 @@
 # One-off: create the five databases and the trinity user on RDS (same SQL as docker/mysql-init/01-trinity.sh).
 apiVersion: batch/v1
 kind: Job
-metadata: { name: rds-init, namespace: forever }
+metadata:
+  name: rds-init
+  namespace: forever
+  labels: { app.kubernetes.io/part-of: forever, app.kubernetes.io/component: login }
 spec:
   backoffLimit: 3
   ttlSecondsAfterFinished: 3600
@@ -29,12 +32,29 @@ spec:
               CREATE DATABASE IF NOT EXISTS world      DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
               CREATE DATABASE IF NOT EXISTS hotfixes   DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
               CREATE DATABASE IF NOT EXISTS playerbot  DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci;
+              -- the other realms' own databases (realms/*/*/realm.env)
+              CREATE DATABASE IF NOT EXISTS characters_pvp  DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+              CREATE DATABASE IF NOT EXISTS playerbot_pvp   DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci;
+              CREATE DATABASE IF NOT EXISTS characters_rp   DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+              CREATE DATABASE IF NOT EXISTS playerbot_rp    DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci;
+              CREATE DATABASE IF NOT EXISTS characters_ptr  DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+              CREATE DATABASE IF NOT EXISTS playerbot_ptr   DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci;
+              CREATE DATABASE IF NOT EXISTS world_ptr       DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+              CREATE DATABASE IF NOT EXISTS hotfixes_ptr    DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
               CREATE USER IF NOT EXISTS '$DB_USER'@'%' IDENTIFIED BY '$DB_PASSWORD';
               GRANT ALL PRIVILEGES ON auth.*       TO '$DB_USER'@'%';
               GRANT ALL PRIVILEGES ON characters.* TO '$DB_USER'@'%';
               GRANT ALL PRIVILEGES ON world.*      TO '$DB_USER'@'%';
               GRANT ALL PRIVILEGES ON hotfixes.*   TO '$DB_USER'@'%';
               GRANT ALL PRIVILEGES ON playerbot.*  TO '$DB_USER'@'%';
+              GRANT ALL PRIVILEGES ON characters_pvp.* TO '$DB_USER'@'%';
+              GRANT ALL PRIVILEGES ON playerbot_pvp.* TO '$DB_USER'@'%';
+              GRANT ALL PRIVILEGES ON characters_rp.* TO '$DB_USER'@'%';
+              GRANT ALL PRIVILEGES ON playerbot_rp.* TO '$DB_USER'@'%';
+              GRANT ALL PRIVILEGES ON characters_ptr.* TO '$DB_USER'@'%';
+              GRANT ALL PRIVILEGES ON playerbot_ptr.* TO '$DB_USER'@'%';
+              GRANT ALL PRIVILEGES ON world_ptr.* TO '$DB_USER'@'%';
+              GRANT ALL PRIVILEGES ON hotfixes_ptr.* TO '$DB_USER'@'%';
               FLUSH PRIVILEGES;
               SQL
               MYSQL_PWD="$DB_PASSWORD" mysql -h"$DB_HOST" -u"$DB_USER" -N -e "SHOW DATABASES; SELECT VERSION();"

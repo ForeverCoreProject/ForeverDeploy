@@ -4,6 +4,10 @@
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 namespace: bots
+# every object and pod, for filtering (kubectl get pods -A -l app.kubernetes.io/part-of=forever)
+labels:
+  - pairs: { app.kubernetes.io/part-of: forever, app.kubernetes.io/component: bots }
+    includeTemplates: true
 resources:
   - namespace.yaml
   - bot-chat.yaml
@@ -17,7 +21,7 @@ configMapGenerator:
       annotations: { config.kubernetes.io/local-config: "true" }
   # the model to download: the one the first realm's bots use (the Bots tab can pull others into the same store)
   - name: realm
-    envs: [../../realms/forever/realm.env]
+    envs: [../../realms/forever/normal/realm.env]
     options:
       disableNameSuffixHash: true
       annotations: { config.kubernetes.io/local-config: "true" }

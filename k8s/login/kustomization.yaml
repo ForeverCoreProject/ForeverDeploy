@@ -1,8 +1,43 @@
-# The central login's shared parts: what every realm on it uses, whichever cluster or machine the realm runs on.
-# Today the login itself (bnetserver and the auth database on RDS) still sits in k8s/realms/forever; this holds only
-# the way in for realms outside this cluster. Render and apply through the Makefile: make login-diff, make login-apply.
+# The central login, in the namespace forever: bnetserver, the game NLB with the address every launcher is built with
+# (the login's ports and the website's news), and the way in for realms outside this cluster (login-db-tunnel). The
+# website (k8s/web) is in the same namespace. The realms are in their groups' namespaces (k8s/realms/<group>).
+# Render and apply through the Makefile: make login-diff, make login-apply.
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 namespace: forever
+# every object and pod, for filtering (kubectl get pods -A -l app.kubernetes.io/part-of=forever)
+labels:
+  - pairs: { app.kubernetes.io/part-of: forever, app.kubernetes.io/component: login }
+    includeTemplates: true
 resources:
+  - bnetserver.yaml
+  - game-lb.yaml
   - login-db-tunnel.yaml
+  - bot-chat-alias.yaml
+configMapGenerator:
+  - name: versions
+    envs: [../../versions.env, ../../flavors/forever/versions.env]
+    options:
+      disableNameSuffixHash: true
+      annotations: { config.kubernetes.io/local-config: "true" }
+  # bnetserver's and the website's settings: the flavor's and the first realm's, with the login's own address (below)
+  - name: forever-env
+    envs: [../../flavors/forever/flavor.env, ../../realms/forever/normal/realm.env]
+    options: { disableNameSuffixHash: true }
+  - name: overrides
+    files:
+      - bnetserver.conf.example=../../realms/forever/normal/overrides/bnetserver.conf.example
+    options: { disableNameSuffixHash: true }
+patches:
+  # the login's address, the one every launcher is built with; the realms have their groups' own (SITE_REALM_*_ADDRESS)
+  - target: { kind: ConfigMap, name: forever-env }
+    patch: |-
+      - op: replace
+        path: /data/PUBLIC_ADDRESS
+        value: SITE_PUBLIC_ADDRESS
+replacements:
+  - source: { kind: ConfigMap, name: versions, fieldPath: data.BNETSERVER_TAG }
+    targets:
+      - select: { kind: Deployment, name: bnetserver }
+        fieldPaths: ["spec.template.spec.containers.[name=bnetserver].image"]
+        options: { delimiter: ":", index: 1 }

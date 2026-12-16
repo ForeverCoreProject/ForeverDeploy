@@ -1,0 +1,5 @@
+# One world server (world.yaml); the realms under k8s/realms/ build on it. Not applied on its own.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - world.yaml

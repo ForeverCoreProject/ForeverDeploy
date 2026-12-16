@@ -1,0 +1,6 @@
+# A realm group's game data: the game-data volume its world servers share, filled from the private bucket by the
+# game-data-sync Job (a one-shot: make realm-jobs). Not applied on its own.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - game-data.yaml

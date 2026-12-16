@@ -1,0 +1,37 @@
+# Realm forever/normal: "Forever", realm 70, world server world-normal in namespace realm-forever, world port 8085.
+# Settings: flavors/forever/flavor.env and realms/forever/normal/ (realm.env, overrides/, versions.env).
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: realm-forever
+nameSuffix: -normal
+resources:
+  - ../../../world
+components:
+  - ../../../world/versions
+labels:
+  # every object and pod, for filtering (forever.game/realm, below, is also its pods' selector)
+  - pairs: { app.kubernetes.io/part-of: forever, app.kubernetes.io/component: world, forever.game/group: forever }
+    includeTemplates: true
+  - pairs: { forever.game/realm: normal }
+    includeSelectors: true
+configMapGenerator:
+  - name: versions
+    envs: [../../../../versions.env, ../../../../flavors/forever/versions.env, ../../../../realms/forever/normal/versions.env]
+    options:
+      disableNameSuffixHash: true
+      annotations: { config.kubernetes.io/local-config: "true" }
+  - name: forever-env
+    envs: [../../../../flavors/forever/flavor.env, ../../../../realms/forever/normal/realm.env]
+    options: { disableNameSuffixHash: true }
+  - name: overrides
+    files:
+      - worldserver.conf=../../../../realms/forever/normal/overrides/worldserver.conf
+      - worldserver.conf.example=../../../../realms/forever/normal/overrides/worldserver.conf.example
+    options: { disableNameSuffixHash: true }
+patches:
+  # its world port (keep equal to WORLD_PORT in realm.env), named for the group's game NLB
+  - target: { kind: Deployment, name: world }
+    patch: |-
+      - op: replace
+        path: /spec/template/spec/containers/0/ports/0
+        value: { containerPort: 8085, name: world-normal }

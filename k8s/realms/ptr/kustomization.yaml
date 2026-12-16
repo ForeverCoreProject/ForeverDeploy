@@ -1,0 +1,27 @@
+# The ptr realms' namespace and what they share: the namespace, the game data volume and its sync Job, the game
+# NLB with one world port per ruleset, and the website's rights here. Each realm is a kustomization below it
+# (k8s/realms/ptr/<ruleset>). Render and apply through the Makefile: make realm-diff REALM=ptr, make apply.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: realm-ptr
+# every object and pod, for filtering (kubectl get pods -A -l forever.game/group=ptr)
+labels:
+  - pairs: { app.kubernetes.io/part-of: forever, app.kubernetes.io/component: game-data, forever.game/group: ptr }
+    includeTemplates: true
+resources:
+  - namespace.yaml
+  - ../../game-data
+  - game-lb.yaml
+  - rbac.yaml
+configMapGenerator:
+  - name: versions
+    envs: [../../../versions.env]
+    options:
+      disableNameSuffixHash: true
+      annotations: { config.kubernetes.io/local-config: "true" }
+replacements:
+  - source: { kind: ConfigMap, name: versions, fieldPath: data.AWS_CLI_TAG }
+    targets:
+      - select: { kind: Job, name: game-data-sync }
+        fieldPaths: ["spec.template.spec.containers.[name=sync].image"]
+        options: { delimiter: ":", index: 1 }

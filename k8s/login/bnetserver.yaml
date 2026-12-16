@@ -1,0 +1,56 @@
+# bnetserver: the central login of every realm. Reached through the game NLB (game-lb.yaml) on 1119 and 8081.
+apiVersion: v1
+kind: Service
+metadata:
+  name: bnetserver
+spec:
+  selector: { app: bnetserver }
+  ports:
+    - { name: bnet, port: 1119, targetPort: 1119 }
+    - { name: login, port: 8081, targetPort: 8081 }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: bnetserver
+spec:
+  replicas: 1
+  strategy: { type: Recreate }
+  selector: { matchLabels: { app: bnetserver } }
+  template:
+    metadata:
+      labels:
+        app: bnetserver
+        forever.game/public: "true"   # selected by the "game" LoadBalancer Service
+    spec:
+      hostAliases:
+        - ip: "127.0.0.1"
+          hostnames: ["trinity.actual.battle.net"]
+      containers:
+        - name: bnetserver
+          image: SITE_REGISTRY/forever-trinitycore:from-versions-env
+          imagePullPolicy: IfNotPresent
+          args: ["bnetserver"]
+          envFrom: [{ configMapRef: { name: forever-env } }]
+          env:
+            - name: DB_PASSWORD
+              valueFrom: { secretKeyRef: { name: forever-secrets, key: DB_PASSWORD } }
+          ports:
+            - { containerPort: 1119, name: bnet }
+            - { containerPort: 8081, name: login }
+          resources:
+            requests: { cpu: 100m, memory: 128Mi }
+            limits: { memory: 512Mi }
+          volumeMounts:
+            - { name: certs, mountPath: /opt/trinitycore/certs, readOnly: true }
+            - { name: overrides, mountPath: /opt/trinitycore/overrides, readOnly: true }
+            - { name: logs, mountPath: /opt/trinitycore/logs }
+      volumes:
+        - name: certs
+          secret:
+            secretName: forever-certs
+            items:
+              - { key: forever.cert.pem, path: forever.cert.pem }
+              - { key: forever.key.pem, path: forever.key.pem }
+        - { name: overrides, configMap: { name: overrides } }
+        - { name: logs, emptyDir: {} }

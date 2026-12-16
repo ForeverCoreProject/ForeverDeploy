@@ -1,0 +1,24 @@
+# The image tags of a realm's world server, from its ConfigMap "versions" (versions.env files, never applied)
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+replacements:
+  - source: { kind: ConfigMap, name: versions, fieldPath: data.WORLDSERVER_TAG }
+    targets:
+      - select: { kind: Deployment, name: world }
+        fieldPaths: ["spec.template.spec.containers.[name=worldserver].image"]
+        options: { delimiter: ":", index: 1 }
+  - source: { kind: ConfigMap, name: versions, fieldPath: data.WORLDSERVER_INIT_TAG }
+    targets:
+      - select: { kind: Deployment, name: world }
+        fieldPaths: ["spec.template.spec.initContainers.[name=wait-for-data].image"]
+        options: { delimiter: ":", index: 1 }
+  - source: { kind: ConfigMap, name: versions, fieldPath: data.BOT_BRIDGE_TAG }
+    targets:
+      - select: { kind: Deployment, name: world }
+        fieldPaths: ["spec.template.spec.containers.[name=bot-bridge].image"]
+        options: { delimiter: ":", index: 1 }
+  - source: { kind: ConfigMap, name: versions, fieldPath: data.MYSQL_TAG }
+    targets:
+      - select: { kind: CronJob, name: realm-keep-online }
+        fieldPaths: [spec.jobTemplate.spec.template.spec.containers.0.image]
+        options: { delimiter: ":", index: 1 }

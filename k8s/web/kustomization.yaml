@@ -5,6 +5,10 @@
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 namespace: forever
+# every object and pod, for filtering (kubectl get pods -A -l app.kubernetes.io/part-of=forever)
+labels:
+  - pairs: { app.kubernetes.io/part-of: forever, app.kubernetes.io/component: website }
+    includeTemplates: true
 resources:
   # the website's manifests, pinned: move this ref together with WEB_TAG in versions.env
   - https://github.com/blairham/ForeverLauncher//k8s?ref=v1.11.0

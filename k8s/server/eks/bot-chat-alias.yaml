@@ -1,9 +1,0 @@
-# bot-chat moved to its own namespace (k8s/bots). This name keeps a realm's BOT_BRIDGE_URL http://bot-chat:11434/v1
-# working without restarting its world server; a realm restarted later may name http://bot-chat.bots:11434/v1 instead.
-apiVersion: v1
-kind: Service
-metadata: { name: bot-chat }
-spec:
-  type: ExternalName
-  externalName: bot-chat.bots.svc.cluster.local
-  ports: [{ name: http, port: 11434 }]
