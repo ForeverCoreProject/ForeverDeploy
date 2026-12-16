@@ -336,6 +336,76 @@ $('choose-repo').addEventListener('click', async () => {
   if (repo) await working($('choose-repo'), '…', 'deploy-error', async () => { await invoke('set_repo', { repo }); await loadDeploy(); });
 });
 
+// ---- versions
+
+let pinned = null;   // what the repo pins and what is released, as last read
+
+async function loadVersions() {
+  pinned = null;
+  $('versions-go').disabled = true;
+  $('versions-back').hidden = $('versions-launcher').hidden = $('versions-notes').hidden = true;
+  $('versions').replaceChildren(el('p', { className: 'muted', textContent: 'Reading the releases…' }));
+  try {
+    pinned = await invoke('versions');
+  } catch (e) {
+    $('versions').replaceChildren();
+    return showError('versions-error', e);
+  }
+  showError('versions-error', null);
+  $('versions').replaceChildren(...pinned.parts.map((p) => {
+    const list = pinned.releases[p.source];
+    const option = (tag, text) => el('option', { value: tag, textContent: text, selected: tag === p.version });
+    const select = el('select', { ariaLabel: `Version of ${p.title}` }, ...list.map((r, i) => option(r.tag, i ? r.tag : `${r.tag} (newest)`)));
+    // a pin that is no release (yet, or any more) stays until another is chosen
+    if (!list.some((r) => r.tag === p.version)) select.prepend(option(p.version, p.version));
+    select.dataset.part = p.id;
+    select.addEventListener('change', showMoves);
+    const behind = list.findIndex((r) => r.tag === p.version);
+    const facts = [p.id.startsWith('world:') ? p.id.slice(6) : null, p.version,
+      behind > 0 ? `${behind} release${behind === 1 ? '' : 's'} behind` : behind === 0 ? 'newest' : 'not a release'];
+    return el('div', { className: 'item' }, el('div', { className: 'what' }, el('strong', { textContent: p.title }),
+      el('span', { textContent: facts.filter(Boolean).join(' · ') })), select);
+  }));
+}
+
+function chosen() {
+  return [...$('versions').querySelectorAll('select')].map((s) => ({ part: pinned.parts.find((p) => p.id === s.dataset.part), tag: s.value }))
+    .filter((m) => m.tag !== m.part.version);
+}
+
+// the notes of every release between what is pinned and what is chosen, once each
+function showMoves() {
+  const moves = chosen();
+  const notes = new Map();
+  let serverBack = false;
+  let launcherBack = false;
+  for (const { part, tag } of moves) {
+    const list = pinned.releases[part.source];
+    const at = (t) => list.findIndex((r) => r.tag === t);
+    const [from, to] = [at(part.version), at(tag)];
+    if (from < 0) continue;
+    if (to > from && part.source === 'ForeverCore') serverBack = true;
+    if (to > from && part.id === 'launcher') launcherBack = true;
+    for (const r of list.slice(Math.min(from, to), Math.max(from, to))) notes.set(`${part.source} ${r.tag}`, { undone: to > from, text: r.notes });
+  }
+  $('versions-go').disabled = !moves.length;
+  $('versions-back').hidden = !serverBack;
+  $('versions-launcher').hidden = !launcherBack;
+  $('versions-notes').hidden = !notes.size;
+  $('versions-text').replaceChildren(...[...notes].flatMap(([name, n]) => [
+    el('span', { className: 'obj', textContent: `${name}${n.undone ? ' (taken out again)' : ''}\n` }), `${n.text || 'No notes.'}\n\n`]));
+}
+
+$('versions-go').addEventListener('click', () => {
+  const moves = chosen();
+  const list = moves.map((m) => `${m.part.title}: ${m.part.version} → ${m.tag}`).join('\n');
+  working($('versions-go'), 'Checking images…', 'versions-error', async () => {
+    if (!await ask(`Open a pull request with these versions?\n\n${list}`, { title: 'Forever Control' })) return;
+    await invoke('propose_versions', { wishes: Object.fromEntries(moves.map((m) => [m.part.id, m.tag])) });
+    toast('The pull request is open. Merge it, then update the checkout on Deploy.');
+  });
+});
+
 // ---- accounts
 
 async function loadAccounts() {
@@ -396,7 +466,7 @@ $('search').addEventListener('submit', (ev) => { ev.preventDefault(); if (!busy)
 
 // ---- the window
 
-const LOAD = { realms: loadRealms, deploy: loadDeploy, accounts: loadAccounts };
+const LOAD = { realms: loadRealms, versions: loadVersions, deploy: loadDeploy, accounts: loadAccounts };
 
 function show(name) {
   tab = name;

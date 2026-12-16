@@ -10,6 +10,7 @@ mod editor;
 mod run;
 mod site;
 mod tunnel;
+mod versions;
 mod website;
 
 use auth::Session;
@@ -354,10 +355,33 @@ async fn ruleset_remove(app: AppHandle, state: State<'_, App>, realm: String, ty
     proposed(editor::remove(&state.repo(), &realm).await).await
 }
 
+/// The checkout, with what keeps it from changing this cluster.
+async fn checkout(repo: &std::path::Path, context: &str) -> Result<deploy::Checkout> {
+    let mut checkout = deploy::checkout(repo).await?;
+    if context != LIVE {
+        checkout.blockers.clear();
+        return Ok(checkout);
+    }
+    let known = site::realms(repo);
+    checkout.blockers.extend(second_server(&known, &cluster::workloads(context, &known).await?));
+    Ok(checkout)
+}
+
+/// Realm groups have namespaces of their own: next to the server from before them, an apply would start a second one on
+/// the same databases. The move between them is made by hand, once.
+fn second_server(known: &[site::Realm], workloads: &[Workload]) -> Option<String> {
+    let old = workloads.iter().any(|w| w.namespace == "forever" && w.name == "worldserver");
+    (!groups(known).is_empty() && old).then(|| {
+        "The live server still runs in its old place (worldserver in the namespace forever), and this checkout has the new realm groups. \
+         Applying it would start a second server on the same databases. Move the live server first."
+            .into()
+    })
+}
+
 /// The checkout, when a change to this cluster may come from it.
 async fn source(state: &App, context: &str) -> Result<PathBuf> {
     let repo = state.repo();
-    let blockers = if context == LIVE { deploy::checkout(&repo).await?.blockers } else { Vec::new() };
+    let blockers = checkout(&repo, context).await?.blockers;
     if blockers.is_empty() { Ok(repo) } else { Err(blockers.join("\n")) }
 }
 
@@ -398,6 +422,21 @@ async fn update_checkout(app: AppHandle, state: State<'_, App>) -> Result<()> {
     editor::update(&state.repo()).await
 }
 
+// ---------------------------------------------------------------------------------------------------- versions
+
+#[tauri::command]
+async fn versions(app: AppHandle, state: State<'_, App>) -> Result<versions::Versions> {
+    admin(&app, To::Look).await?;
+    versions::versions(&state.repo()).await
+}
+
+#[tauri::command]
+async fn propose_versions(app: AppHandle, state: State<'_, App>, wishes: BTreeMap<String, String>) -> Result<String> {
+    admin(&app, To::Change).await?;
+    let _one = state.deploying.lock().await;
+    proposed(versions::propose(&state.repo(), &wishes).await).await
+}
+
 // ---------------------------------------------------------------------------------------------------- deploys
 
 #[derive(Serialize)]
@@ -415,10 +454,7 @@ async fn deploys(app: AppHandle, state: State<'_, App>) -> Result<Deploys> {
     if targets.is_empty() {
         return Err("Choose your ForeverDeploy checkout first.".into());
     }
-    let mut checkout = deploy::checkout(&repo).await?;
-    if state.context() != LIVE {
-        checkout.blockers.clear();
-    }
+    let checkout = checkout(&repo, &state.context()).await?;
     Ok(Deploys { repo: repo.display().to_string(), checkout, targets })
 }
 
@@ -459,8 +495,8 @@ async fn apply(app: AppHandle, state: State<'_, App>, id: String, force: bool) -
     let key = (repo.display().to_string(), context.clone(), id);
     let reviewed = state.reviews.lock().unwrap().get(&key).map(|r| (r.commit.clone(), r.fingerprint.clone()));
     let (commit, fingerprint) = reviewed.ok_or("Look at the diff first.")?;
-    let checkout = deploy::checkout(&repo).await?;
-    if context == LIVE && !checkout.blockers.is_empty() {
+    let checkout = checkout(&repo, &context).await?;
+    if !checkout.blockers.is_empty() {
         return Err(checkout.blockers.join("\n"));
     }
     let _ = app.emit("deploy-line", "Checking that the diff is still the one you read…");
@@ -511,7 +547,8 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             start, login, logout, show_login, set_context, set_repo, realms, act, deploys, diff, apply, accounts, set_level,
-            ruleset_plan, ruleset_add, ruleset_remove, ruleset_databases, ruleset_retire, update_checkout
+            ruleset_plan, ruleset_add, ruleset_remove, ruleset_databases, ruleset_retire, update_checkout,
+            versions, propose_versions
         ])
         .setup(|app| {
             // the app's window is made hidden (tauri.conf.json); without a login its page asks for the login window
@@ -569,6 +606,18 @@ mod tests {
         assert_eq!(gone(&at("ptr", "world-normal"), &known), None, "a checkout without that group knows nothing about it");
         assert_eq!(gone(&at("forever", "worldserver"), &known), None);
         assert_eq!(groups(&known).len(), 1);
+    }
+
+    #[test]
+    fn no_second_server_next_to_the_old_one() {
+        let realm = |id: &str| site::Realm {
+            id: id.into(), name: String::new(), kind: String::new(), enabled: true, version: String::new(), namespace: String::new(), workload: String::new(),
+        };
+        let at = |ns: &str, name: &str, state| Workload { namespace: ns.into(), name: name.into(), ..world("x", state, false) };
+        let old = [at("forever", "worldserver", "stopped")];
+        assert!(second_server(&[realm("live/normal")], &old).is_some(), "stopped too: it can start again");
+        assert_eq!(second_server(&[realm("forever")], &old), None, "the old layout is what runs");
+        assert_eq!(second_server(&[realm("live/normal")], &[at("live", "world-normal", "running")]), None);
     }
 
     /// Against the real clusters, reading only: `cargo test -- --ignored --nocapture`, from a checkout with a site.env.
