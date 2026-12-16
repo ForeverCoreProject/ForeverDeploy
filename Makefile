@@ -242,6 +242,9 @@ build/kind-eks.yml: local/kind-eks.yml build/site.sed
 	@$(SUBST) local/kind-eks.yml | $(NO_TOKENS) > $@
 
 local-up: local-realm-id local-cluster local-images local-objects local-data local-db $(if $(filter live,$(LOCAL_LOGIN)),local-login-db)
+	@# switching from LOCAL_LOGIN=own: its login and second realm are not in this mode's services, and kc-up leaves them
+	@# running, where they share the game port with this realm
+	$(if $(filter live,$(LOCAL_LOGIN)),-@$(LOCAL_KUBECTL) delete statefulset bnetserver realm-keep-online worldserver-test --ignore-not-found)
 	$(MAKE) --no-print-directory kc-up KC_TARGET=local
 	$(if $(filter own,$(LOCAL_LOGIN)),$(MAKE) --no-print-directory local-web local-login)
 	$(if $(filter 1,$(LOCAL_MODEL)),$(MAKE) --no-print-directory local-model)

@@ -13,6 +13,13 @@ services:
       AUTH_DB_PORT: ${AUTH_DB_PORT:-3306}
       CHARACTERS_DB: ${CHARACTERS_DB:?set CHARACTERS_DB in local/login-live.env}
       PLAYERBOT_DB: ${PLAYERBOT_DB:?set PLAYERBOT_DB in local/login-live.env}
+      BOT_BRIDGE: "0"
+      # no bots: each one's logins and saves go to the live auth database through the tunnel, where they held up a
+      # player's login (LTR stopped answering), and a full pool would add bot accounts to the live login. Environment
+      # values win over the config files (TrinityCore's TC_<KEY>).
+      TC_PLAYERBOT_WORLD_ENABLE: "0"
+      TC_PLAYERBOT_WORLD_MAX_BOTS: "0"
+      TC_PLAYERBOT_WORLD_POOL_MAX: "0"
 
   bnetserver:
     profiles: [own-login]
