@@ -22,7 +22,7 @@ ROOT = Path(__file__).resolve().parents[1]
 TOKEN = re.compile(r'SITE_[A-Z_]+')
 PTR = re.compile(r'-ptr$')                         # a realm group that gets a server build before the others
 SERVER_IMAGES = ('forever-trinitycore', 'forever-bot-bridge')     # built together, always at one tag
-PROJECT = 'forever'                                # the Kargo project, its namespace and the Argo CD project
+PROJECT = 'forever-releases'                       # the Kargo project, its namespace and the Argo CD project (not "forever": the old layout's namespace)
 SUBMODULE = 'gitops/ForeverDeploy'                  # kustomize reads files outside a base (versions.env) only from a local one
 HEADER = '# Written by ForeverDeploy tools/gitops.py: change site.env or ForeverDeploy and run it again.\n'
 

@@ -113,11 +113,11 @@ that). The game data Job is left out: run it with `make realm-jobs`, as today.
    and Argo CD reads with it. Use HTTPS: Kargo drops SSH URLs in 1.13. Put it in both namespaces:
    ```sh
    url=https://github.com/<you>/<Name>Site.git
-   kubectl create namespace forever && kubectl label namespace forever kargo.akuity.io/project=true
-   for ns in argocd forever; do kubectl -n $ns create secret generic site-repo --from-literal=type=git \
+   kubectl create namespace forever-releases && kubectl label namespace forever-releases kargo.akuity.io/project=true
+   for ns in argocd forever-releases; do kubectl -n $ns create secret generic site-repo --from-literal=type=git \
      --from-literal=url=$url --from-literal=repoURL=$url --from-literal=username=git --from-literal=password=<token>; done
    kubectl -n argocd label secret site-repo argocd.argoproj.io/secret-type=repository
-   kubectl -n forever label secret site-repo kargo.akuity.io/cred-type=git
+   kubectl -n forever-releases label secret site-repo kargo.akuity.io/cred-type=git
    ```
 4. `make gitops SITE_DIR=<your site repo>`, commit and push the site repo, then
    `kubectl apply -f gitops/argocd.yaml -f gitops/kargo.yaml` from it.
