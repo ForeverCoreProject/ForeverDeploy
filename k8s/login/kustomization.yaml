@@ -1,0 +1,8 @@
+# The central login's shared parts: what every realm on it uses, whichever cluster or machine the realm runs on.
+# Today the login itself (bnetserver and the auth database on RDS) still sits in k8s/realms/forever; this holds only
+# the way in for realms outside this cluster. Render and apply through the Makefile: make login-diff, make login-apply.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: forever
+resources:
+  - login-db-tunnel.yaml
