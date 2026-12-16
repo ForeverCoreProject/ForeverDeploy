@@ -1,0 +1,5 @@
+src-tauri/target/
+src-tauri/gen/
+# the launcher's styles, artwork and icons: `make app-shared` fetches them from the release LAUNCHER_TAG names
+ui/shared/
+src-tauri/icons/

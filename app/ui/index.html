@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Forever Control</title>
+  <link rel="stylesheet" href="shared/style.css">
+  <link rel="stylesheet" href="control.css">
+</head>
+<body>
+  <header class="topbar" data-tauri-drag-region>
+    <div class="top-left" data-tauri-drag-region>
+      <img class="logo" src="shared/art/logo.svg" alt="" data-tauri-drag-region>
+      <nav class="tabs" aria-label="Forever Control">
+        <button class="tab on" type="button" data-tab="realms">Realms</button>
+        <button class="tab" type="button" data-tab="deploy">Deploy</button>
+        <button class="tab" type="button" data-tab="accounts">Accounts</button>
+      </nav>
+    </div>
+    <label class="cluster" id="cluster">
+      <select id="context" aria-label="Cluster">
+        <option value="forever">Live</option>
+        <option value="kind-forever">This Mac (kind)</option>
+      </select>
+    </label>
+    <div class="top-actions">
+      <span class="small muted" id="email"></span>
+      <button class="btn small" type="button" id="logout">Log out</button>
+    </div>
+  </header>
+
+  <main class="stage">
+    <section class="view view-server" id="view-realms">
+      <div class="panel">
+        <header class="head">
+          <div><h2>Realms</h2><p class="muted" id="realms-players"></p></div>
+          <button class="btn small" type="button" id="realms-refresh">Refresh</button>
+        </header>
+        <p class="error" id="realms-error" hidden></p>
+        <div class="rows" id="realms-list"></div>
+      </div>
+    </section>
+
+    <section class="view view-server" id="view-deploy" hidden>
+      <div class="panel">
+        <header class="head">
+          <div><h2>Deploy</h2><p class="muted" id="checkout"></p></div>
+          <button class="btn small" type="button" id="choose-repo">Choose checkout…</button>
+        </header>
+        <p class="error" id="deploy-error" hidden></p>
+        <div class="notice" id="blockers" hidden></div>
+        <div class="rows" id="targets"></div>
+        <section id="review" hidden>
+          <header class="head">
+            <div><h2 id="review-title"></h2><p class="muted" id="review-summary"></p></div>
+            <button class="btn primary" type="button" id="apply" disabled>Apply</button>
+          </header>
+          <p class="notice" id="review-restart" hidden>This changes a world server, so it restarts. Everyone on that realm is disconnected.</p>
+          <p class="small muted" id="review-pull" hidden>Lines in red are removed. If one is a setting somebody changed on the server, run <code>make realm-pull</code> and commit it first, or this puts the old value back.</p>
+          <pre class="srv-output diff" id="diff"></pre>
+        </section>
+      </div>
+    </section>
+
+    <section class="view view-server" id="view-accounts" hidden>
+      <div class="panel">
+        <header class="head"><div><h2>Accounts</h2>
+          <p class="muted">Live accounts, the same for every realm. A level on one realm replaces the account's level on all realms, and the other way round.</p></div></header>
+        <form class="row" id="search">
+          <input type="text" id="query" placeholder="E-mail address or BattleTag" aria-label="E-mail address or BattleTag" autocomplete="off" spellcheck="false">
+          <button class="btn primary" type="submit">Search</button>
+        </form>
+        <p class="error" id="accounts-error" hidden></p>
+        <div class="rows" id="accounts"></div>
+        <p class="small muted" id="accounts-more" hidden>Only the first 50 are shown. Search for more of the name.</p>
+      </div>
+    </section>
+  </main>
+  <div class="toast" id="toast" role="status" hidden></div>
+  <script src="app.js"></script>
+</body>
+</html>
