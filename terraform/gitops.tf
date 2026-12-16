@@ -44,6 +44,18 @@ locals {
   medium = { requests = { cpu = "250m", memory = "700Mi" }, limits = { memory = "1500Mi" } }
 }
 
+# Fargate pods carry EKS's cluster security group, and the nodes take DNS only from their own: without this, Argo CD and
+# Kargo cannot look up a Service (CoreDNS runs on the nodes)
+resource "aws_vpc_security_group_ingress_rule" "fargate_dns" {
+  for_each                     = var.enable_gitops ? toset(["tcp", "udp"]) : toset([])
+  description                  = "DNS from Fargate pods (Argo CD, Kargo, cert-manager)"
+  security_group_id            = module.eks.node_security_group_id
+  referenced_security_group_id = module.eks.cluster_primary_security_group_id
+  ip_protocol                  = each.key
+  from_port                    = 53
+  to_port                      = 53
+}
+
 resource "helm_release" "cert_manager" {
   count            = var.enable_gitops ? 1 : 0
   name             = "cert-manager"
