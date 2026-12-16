@@ -27,6 +27,9 @@ README.md has the layout and the everyday commands; this file is the rules for c
   bucket names, AWS profile and organization details live in the site folder's `site.env` (README, "Your site"). In
   the repo, write a `SITE_*` token (and add its key to `site.env.example`) wherever such a value is needed. Before
   every commit, `git grep` for the account id and the other site values must find nothing.
+- **Forever Control (`app/`) enforces its rules in Rust** (`app/src-tauri/src/lib.rs`): every command but logging in starts
+  with `admin(...)`, `To::Change` for anything that changes something. What a page hides is never the protection. Server text
+  becomes text nodes, never `innerHTML`.
 - **No kind-compose cut-over** (`kcompose up` against the live cluster) without the maintainer's go-ahead on the day.
   `make kc-dry-run` is always safe.
 - **Terraform** runs only through `make tf-plan` / `make tf-apply` (they load the RDS password; a plan without it

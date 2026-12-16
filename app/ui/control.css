@@ -1,0 +1,29 @@
+/* What the launcher's style.css (shared/) does not have. Colors and type are its variables. */
+.logo { width: 34px; height: 34px; }
+.cluster { grid-column: 2; }
+.cluster select { padding: 6px 30px 6px 12px; font-size: 13px; font-weight: 600; }
+.cluster.live select { border-color: rgba(240, 181, 74, 0.6); color: var(--warn); }
+.head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; }
+.head .btn { flex: none; }
+.rows { display: grid; gap: 8px; }
+.rows > .item { display: flex; align-items: center; gap: 14px; padding: 12px 14px; background: var(--slate-2); border-radius: 4px; }
+.rows > .item.on { box-shadow: inset 3px 0 0 var(--blue); }
+.item .what { flex: 1; min-width: 0; display: grid; gap: 2px; }
+.item .what strong, .item .what span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; user-select: text; }
+.item .what span { font-size: 12.5px; color: var(--muted); }
+.item .do { display: flex; gap: 6px; flex: none; }
+.dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); flex: none; }
+.dot.running { background: var(--ok); }
+.dot.starting { background: var(--warn); }
+.dot.stopped { background: var(--ko); }
+.notice { padding: 10px 14px; border-radius: 4px; background: rgba(240, 181, 74, 0.1); color: var(--warn); font-size: 13px; white-space: pre-line; }
+#review { display: grid; gap: 10px; padding-top: 14px; border-top: 1px solid var(--line); }
+.diff { height: auto; max-height: 420px; }
+.diff .add { color: var(--ok); }
+.diff .del { color: #ffb4b4; }
+.diff .obj { color: #8cc8ff; font-weight: 700; }
+.item.account { flex-wrap: wrap; }
+.levels { flex-basis: 100%; display: grid; gap: 6px; }
+.levels form { display: grid; grid-template-columns: 1fr 170px 170px auto; align-items: center; gap: 8px; font-size: 13px; }
+.levels select { padding: 6px 30px 6px 10px; font-size: 13px; }
+.error { white-space: pre-line; user-select: text; }

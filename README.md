@@ -29,6 +29,7 @@ the buckets and the AWS profile live in your own `site.env`, and the passwords i
 | `k8s/login/` | The central login's shared parts: `login-db-tunnel`, the way in to the auth database for realms outside the cluster |
 | `k8s/jobs/` | One-shot Jobs run by hand (`rds-init`) |
 | `compose/` | The same realm as compose services (local) and through kind-compose onto EKS |
+| `app/` | Forever Control, the desktop app for server administrators (see "Forever Control") |
 | `terraform/` | The cluster, node groups, RDS, ECR, data bucket, GitHub OIDC roles |
 | `shared/mysql-init/` | Database bootstrap for a local MySQL (compose `local-db` profile) |
 
@@ -68,6 +69,28 @@ always puts this repo's state back, so settings edited live (the website's admin
 Secrets stay in `secrets.env` in your site folder (`MYSQL_ROOT_PASSWORD`, `DB_PASSWORD`, `SOAP_PASSWORD`,
 `RDS_ADMIN_PASSWORD`); the Makefile reads it for terraform and compose. In the cluster they are the
 `forever-secrets`, `forever-web-secrets`, `rds-admin` and `forever-certs` Secrets, created by hand.
+
+## Forever Control
+
+`make app` builds and opens a macOS app (Tauri, `app/`) with three pages, for the live cluster or this machine's kind one:
+
+- **Realms:** what runs, which version, who is online; start, stop and restart.
+- **Deploy:** the make targets above. It shows a target's diff, then applies it.
+- **Accounts:** find an account and set its level, on every realm or one. Needs a website with `/api/admin/accounts`
+  (ForeverLauncher `docs/ADMIN_API.md`).
+
+**Who can use it.** You log in with a Forever account that is an administrator on every realm. The app has the server
+confirm that again before every change, and does nothing when the server cannot. That is the app's own door: deploys run `make`
+and `kubectl` with your cluster credentials, so those credentials are what protects the cluster, with or without the app.
+It reaches the website through a `kubectl port-forward`, never over its public address, which may be plain HTTP.
+
+**What it refuses.** Applying something whose diff you have not been shown, or that changed since; applying to the live
+cluster from a checkout with uncommitted changes or not at `origin/main`. When players are online, or nobody can say (the
+website knows only the one realm it manages), it asks first.
+
+Its look is the launcher's: `make app-shared` takes the styles and artwork from the release in `LAUNCHER_TAG`. `make app-ca`
+puts the login server's public CA certificate in your site folder. `make app-test` runs the tests; `cargo test -- --ignored`
+in `app/src-tauri` adds the checks against the real clusters, which only read.
 
 ## Releasing a server change
 
