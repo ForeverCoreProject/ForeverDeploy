@@ -100,16 +100,20 @@ class Apps(unittest.TestCase):
     def test_a_stub_realm_is_not_an_app(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            for realm, env in (('wow-x-live/normal', 'ENABLED=1\n'), ('wow-x-live/pvp', 'ENABLED=0\n')):
+            for realm, env in (('wow-x-live/normal', 'ENABLED=1\n'), ('wow-x-live/pvp', 'ENABLED=0\n'), ('wow-x-ltr/normal', 'CLUSTER=local\n')):
                 (root / 'realms' / realm).mkdir(parents=True)
                 (root / 'realms' / realm / 'realm.env').write_text(env)
             found = gitops.apps(root)
         self.assertIn('wow-x-live-normal', found)
         self.assertNotIn('wow-x-live-pvp', found)
+        self.assertNotIn('wow-x-ltr', found)
+        self.assertNotIn('wow-x-ltr-normal', found)
         self.assertEqual(found['wow-x-live'], 'k8s/realms/wow-x-live')
 
     def test_this_repos_apps(self):
-        self.assertTrue({'login', 'web', 'bots', 'wow-forever-live', 'wow-forever-live-normal', 'wow-forever-ptr-normal'} <= set(gitops.apps()))
+        found = set(gitops.apps())
+        self.assertTrue({'login', 'web', 'bots', 'wow-forever-live', 'wow-forever-live-normal', 'wow-forever-ptr-normal'} <= found)
+        self.assertFalse({a for a in found if 'ltr' in a})
 
     def test_github_urls(self):
         for url in ('git@github.com:me/Site.git', 'https://github.com/me/Site', 'https://github.com/me/Site.git\n'):
