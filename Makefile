@@ -52,6 +52,8 @@ endif
 endif
 RENDER       = render_() { $(KUSTOMIZE) "$$1" | $(SUBST) | $(NO_TOKENS) $(if $(SERVER_TAG),| sed -E 's\#(/forever-trinitycore):[^ "]+\#\1:$(SERVER_TAG)\#'); }; render_
 KUBECTL      := kubectl --context $(CONTEXT) -n $(NAMESPACE)
+# the old namespace, where the live bot-chat and world server are until the realms move
+OLD_KUBECTL  := kubectl --context $(CONTEXT) -n forever
 # Jobs are one-shots (immutable, and re-running game-data-sync re-copies the game data): never in a normal apply
 NO_JOBS      := yq 'select(.kind != "Job")'
 ONLY_JOBS    := yq 'select(.kind == "Job")'
@@ -112,12 +114,20 @@ diff: login-diff bots-diff
 	@for r in $(GROUPS) $(REALMS); do $(MAKE) --no-print-directory realm-diff REALM=$$r; done
 	@$(MAKE) --no-print-directory web-diff
 
-apply: diff
+apply: no-old-layout diff
 	@read -r -p "Apply all of the above to $(CONTEXT)? [y/N] " a; [ "$$a" = y ]
 	@$(MAKE) --no-print-directory login-apply CONFIRMED=1
 	@$(MAKE) --no-print-directory bots-apply CONFIRMED=1
 	@for r in $(GROUPS) $(REALMS); do $(MAKE) --no-print-directory realm-apply REALM=$$r CONFIRMED=1; done
 	@$(MAKE) --no-print-directory web-apply CONFIRMED=1
+
+# Refuses an apply while the cluster still runs the old layout (Deployment worldserver in the namespace forever, stopped or
+# not): it would start a second login, website and world servers on the same databases and realm ids beside the running ones.
+# Diffs are fine. A cluster it cannot ask is refused too.
+.PHONY: no-old-layout
+no-old-layout:
+	@old=$$($(OLD_KUBECTL) get deployment worldserver --ignore-not-found -o name) || { echo "cannot check $(CONTEXT) for the old layout: not applying" >&2; exit 1; }; \
+	  [ -z "$$old" ] || { echo "$(CONTEXT) still runs the old layout ($$old in the namespace forever): move it before applying this one" >&2; exit 1; }
 
 # --- realms ----------------------------------------------------------------------------------------------------------
 realm-diff: build/site.sed
@@ -128,7 +138,7 @@ realm-diff: build/site.sed
 	else echo "namespace $(REALM_GROUP) does not exist yet; an apply creates all of:"; \
 	  $(RENDER) k8s/realms/$(REALM) | $(NO_JOBS) | yq '"  " + .kind + " " + .metadata.name' | grep -v '^---$$'; fi
 
-realm-apply: build/site.sed
+realm-apply: no-old-layout build/site.sed
 	@! grep -qsx 'ENABLED=0' realms/$(REALM)/realm.env || { echo "realm $(REALM) is a stub (ENABLED=0)"; exit 1; }
 	@[ -n "$${CONFIRMED:-}" ] || { $(MAKE) --no-print-directory realm-diff; read -r -p "Apply $(REALM)? [y/N] " a; [ "$$a" = y ]; }
 	@$(RENDER) k8s/realms/$(REALM) | $(NO_JOBS) | $(RKUBECTL) apply -f -
@@ -159,7 +169,7 @@ web-diff: build/site.sed
 	@echo "== website"
 	@$(call diff_or_list,k8s/web)
 
-web-apply: build/site.sed
+web-apply: no-old-layout build/site.sed
 	@[ -n "$${CONFIRMED:-}" ] || { $(MAKE) --no-print-directory web-diff; read -r -p "Apply the website? [y/N] " a; [ "$$a" = y ]; }
 	@$(RENDER) k8s/web | $(KUBECTL) apply -f -
 
@@ -169,7 +179,7 @@ login-diff: build/site.sed
 	@echo "== login"
 	@$(call diff_or_list,k8s/login)
 
-login-apply: build/site.sed
+login-apply: no-old-layout build/site.sed
 	@[ -n "$${CONFIRMED:-}" ] || { $(MAKE) --no-print-directory login-diff; read -r -p "Apply the login's shared parts? [y/N] " a; [ "$$a" = y ]; }
 	@$(RENDER) k8s/login | $(KUBECTL) apply -f -
 
@@ -190,8 +200,6 @@ bots-apply: build/site.sed
 # One-time move of bot-chat from the forever namespace to bots (README, "The bots' namespace"). The GPU node has one
 # GPU, so the old Ollama stops first; the bots fall back to their built-in lines until the new one has the model
 # (a few minutes: the model is downloaded again). No world server restarts. Then the old one's Job and volume go.
-# the old namespace, where the live bot-chat and world server are until the realms move
-OLD_KUBECTL  := kubectl --context $(CONTEXT) -n forever
 bots-move: build/site.sed
 	@$(MAKE) --no-print-directory bots-diff
 	@read -r -p "Move bot-chat from forever to bots on $(CONTEXT)? [y/N] " a; [ "$$a" = y ]
