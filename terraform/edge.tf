@@ -31,7 +31,7 @@ resource "aws_security_group" "admin_alb" {
   count = var.enable_https_edge ? 1 : 0
 
   name        = "${local.name}-admin-alb"
-  description = "The admin page's internal ALB: CloudFront only"
+  description = "Admin page internal ALB: CloudFront only"
   vpc_id      = module.vpc.vpc_id
 
   tags = {
