@@ -74,10 +74,13 @@ def split_image(image):
     return name, tag
 
 
-def apps(root=ROOT):
+def apps(root=ROOT, site=None):
     """name -> its kustomization in this repo. Stubs (ENABLED=0) and realms for a local cluster (CLUSTER=local, the LTR)
-    are left out, as `make` leaves them out on any cluster but kind-forever."""
+    are left out, as `make` leaves them out on any cluster but kind-forever. admin-edge (the admin page behind
+    CloudFront) only for a site that has it (SITE_ADMIN_ALB_SG)."""
     found = {'login': 'k8s/login', 'web': 'k8s/web', 'bots': 'k8s/bots', 'admin': 'k8s/admin'}
+    if (site or {}).get('SITE_ADMIN_ALB_SG'):
+        found['admin-edge'] = 'k8s/admin-edge'
     for env in sorted(root.glob('realms/*/*/realm.env')):
         settings = read_env(env)
         if settings.get('ENABLED') == '0' or settings.get('CLUSTER') == 'local':
@@ -254,7 +257,7 @@ def write(args):
     repo = f"https://github.com/{github(run('git', 'remote', 'get-url', 'origin', cwd=site_dir))}.git"
     out, files, applications, stages = site_dir / 'gitops', {}, [], {}
     tree = pin(site_dir, f'https://github.com/{this}.git', ref)
-    for app, path in apps(tree).items():
+    for app, path in apps(tree, site).items():
         objects = render(tree / path)
         target = out / 'apps' / app / 'kustomization.yaml'
         kustomization = overlay(objects, f'../../ForeverDeploy/{path}', site, kept_tags(target))

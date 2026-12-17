@@ -198,3 +198,26 @@ variable "enable_cata_classic" {
   type        = bool
   default     = false
 }
+
+variable "enable_https_edge" {
+  description = "HTTPS without a domain (edge.tf): CloudFront in front of the website and the admin page, on *.cloudfront.net names. Also makes the admin ALB's security group (output admin_alb_security_group, SITE_ADMIN_ALB_SG)."
+  type        = bool
+  default     = false
+}
+
+variable "admin_alb_ready" {
+  description = "Set once Argo CD has made the admin page's internal ALB (forever-admin): makes its CloudFront VPC origin and distribution."
+  type        = bool
+  default     = false
+}
+
+variable "admin_allowed_cidrs" {
+  description = "IPv4 networks that may open the admin page through CloudFront (e.g. [\"203.0.113.7/32\"]); empty: anyone, behind the sign-in and its authenticator."
+  type        = list(string)
+  default     = []
+
+  validation {
+    condition     = alltrue([for c in var.admin_allowed_cidrs : can(cidrhost(c, 0)) && !strcontains(c, ":")])
+    error_message = "admin_allowed_cidrs takes IPv4 networks such as 203.0.113.7/32."
+  }
+}
