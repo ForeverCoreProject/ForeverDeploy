@@ -1,0 +1,31 @@
+name: forever-chaos
+services:
+  mysql:
+    build: ./build/db
+    restart: unless-stopped
+    environment:
+      MYSQL_ROOT_PASSWORD: throwaway-root
+      MYSQL_USER: trinity
+      MYSQL_PASSWORD: throwaway-db
+    expose: ["3306"]
+    healthcheck:
+      # TCP, so the server that runs the first-start scripts does not count.
+      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "-utrinity", "-pthrowaway-db", "--silent"]
+      interval: 3s
+      retries: 60
+  web:
+    build: ./build/web
+    restart: unless-stopped
+    environment:
+      DB_HOST: mysql
+      DB_USER: trinity
+      DB_PASSWORD: throwaway-db
+      SOAP_PASSWORD: throwaway-soap
+      SOAP_URL: http://worldserver.invalid:7878/
+      WORLD_HOST: worldserver.invalid
+      BNET_HOST: bnetserver.invalid
+      BNET_REST_URL: https://bnetserver.invalid:8081/bnetserver
+      WOWUP_HUB: "0"
+    expose: ["8000"]
+    depends_on:
+      mysql: {condition: service_healthy}

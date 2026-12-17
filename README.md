@@ -32,6 +32,7 @@ the buckets and the AWS profile live in your own `site.env`, and the passwords i
 | `app/` | Forever Control, the desktop app for server administrators (see "Forever Control") |
 | `terraform/` | The cluster, node groups, RDS, ECR, data bucket, GitHub OIDC roles |
 | `shared/mysql-init/` | Database bootstrap for a local MySQL (compose `local-db` profile) |
+| `chaos/` | Fault tests of the website on a throwaway local kind cluster (`chaos/README.md`) |
 
 ## Your site
 

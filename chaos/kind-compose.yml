@@ -1,0 +1,6 @@
+# A kind cluster of the run's own, made by up and deleted by down -v.
+compose: compose.yaml
+default: ephemeral
+targets:
+  ephemeral:
+    kind: {}
