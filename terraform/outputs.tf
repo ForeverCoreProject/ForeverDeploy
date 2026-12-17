@@ -82,3 +82,18 @@ output "db_endpoint" {
   description = "RDS MySQL host name (DB_HOST in forever-env); empty unless enable_rds."
   value       = var.enable_rds ? aws_db_instance.mysql[0].address : ""
 }
+
+output "website_https_url" {
+  description = "The website over HTTPS through CloudFront (enable_https_edge)."
+  value       = var.enable_https_edge ? "https://${aws_cloudfront_distribution.web[0].domain_name}" : null
+}
+
+output "admin_https_url" {
+  description = "The admin page over HTTPS through CloudFront (enable_https_edge and admin_alb_ready)."
+  value       = local.admin_edge ? "https://${aws_cloudfront_distribution.admin[0].domain_name}" : null
+}
+
+output "admin_alb_security_group" {
+  description = "SITE_ADMIN_ALB_SG in site.env: the admin page's internal ALB uses it (k8s/admin)."
+  value       = var.enable_https_edge ? aws_security_group.admin_alb[0].id : null
+}

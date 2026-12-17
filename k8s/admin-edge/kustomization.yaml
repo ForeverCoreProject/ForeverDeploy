@@ -1,0 +1,10 @@
+# The admin page over HTTPS without a domain (terraform/edge.tf, enable_https_edge): an internal ALB that only
+# CloudFront's VPC origin reaches. An app of its own, made by `make gitops` only when site.env sets SITE_ADMIN_ALB_SG
+# (terraform output admin_alb_security_group), so a site without CloudFront never needs it.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: wow-forever-login
+labels:
+  - pairs: { app.kubernetes.io/part-of: forever, app.kubernetes.io/component: admin }
+resources:
+  - ingress.yaml

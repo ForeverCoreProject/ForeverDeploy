@@ -1,0 +1,22 @@
+# Internal: no public address. Its security group (SITE_ADMIN_ALB_SG, terraform edge.tf) admits CloudFront's VPC
+# origin alone; the controller adds the rule from it to the pods (manage-backend-security-group-rules).
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: forever-admin
+  annotations:
+    alb.ingress.kubernetes.io/load-balancer-name: forever-admin
+    alb.ingress.kubernetes.io/scheme: internal
+    alb.ingress.kubernetes.io/target-type: ip
+    alb.ingress.kubernetes.io/listen-ports: '[{"HTTP": 80}]'
+    alb.ingress.kubernetes.io/healthcheck-path: /healthz
+    alb.ingress.kubernetes.io/security-groups: SITE_ADMIN_ALB_SG
+    alb.ingress.kubernetes.io/manage-backend-security-group-rules: "true"
+spec:
+  ingressClassName: alb
+  rules:
+    - http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend: { service: { name: forever-admin, port: { number: 8001 } } }

@@ -30,6 +30,11 @@ patches:
               - name: admin
                 env:
                   - { name: ADMIN_GROUPS, value: "wow-forever-live,wow-forever-ptr" }
+                  # behind CloudFront (k8s/admin-edge): sign-in limits count each visitor, and cookies are Secure over
+                  # HTTPS while a port-forward on http://localhost still works. The header is trusted because the page
+                  # has no other way in from outside: the admin ALB admits CloudFront alone, and without it there is none.
+                  - { name: CLIENT_IP_HEADER, value: cloudfront-viewer-address }
+                  - { name: ADMIN_SECURE_COOKIES, value: auto }
 replacements:
   - source: { kind: ConfigMap, name: versions, fieldPath: data.WEB_TAG }
     targets:

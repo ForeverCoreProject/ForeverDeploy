@@ -127,6 +127,11 @@ class Apps(unittest.TestCase):
             made, _ = gitops.settings_files(site, 'g-normal', objects)
             self.assertIsNone(made[site / 'settings/g-normal/forever-env.yaml'], 'an existing file is never rewritten')
 
+    def test_the_admin_page_behind_cloudfront_is_an_app_only_where_the_site_has_it(self):
+        self.assertNotIn('admin-edge', gitops.apps(site={'SITE_REGISTRY': 'r'}))
+        self.assertNotIn('admin-edge', gitops.apps(site={'SITE_ADMIN_ALB_SG': ''}))
+        self.assertEqual(gitops.apps(site={'SITE_ADMIN_ALB_SG': 'sg-1'})['admin-edge'], 'k8s/admin-edge')
+
     def test_this_repos_apps(self):
         found = set(gitops.apps())
         self.assertTrue({'login', 'web', 'bots', 'wow-forever-live', 'wow-forever-live-normal', 'wow-forever-ptr-normal'} <= found)

@@ -164,6 +164,22 @@ Signing in needs an account with security level 3 on all realms and an authentic
 `make authenticator EMAIL=<account e-mail>`. The launcher does not support authenticators, so use an account kept for
 administration, not the one you play with.
 
+### HTTPS without a domain
+
+Until you have a domain, CloudFront can serve the website and the admin page over HTTPS on its own
+`*.cloudfront.net` names (`terraform/edge.tf`). The admin page then gets an internal load balancer that only
+CloudFront can reach, so it is on the internet through HTTPS alone. The website's own `http://` address keeps working
+for launchers built with it.
+
+1. In your site's `terraform.tfvars`, set `enable_https_edge = true`. Run `make tf-plan`, check it, then `make tf-apply`.
+2. Put `terraform output -raw admin_alb_security_group` in `site.env` as `SITE_ADMIN_ALB_SG`, then run `make gitops`,
+   merge, apply `gitops/argocd.yaml` and sync the new `admin-edge` application. That makes the internal load balancer.
+3. Set `admin_alb_ready = true`, and optionally `admin_allowed_cidrs = ["<your IP>/32"]` so the page answers only you.
+   Apply again. `terraform output admin_https_url` and `website_https_url` are the addresses.
+
+CloudFront reaches the website's load balancer over plain HTTP, and the admin page's over AWS's private network. With
+a domain, `dns.tf` gives the load balancers certificates of their own and this is no longer needed.
+
 ## Everyday use
 
 ```sh
