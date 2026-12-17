@@ -43,7 +43,7 @@ resource "aws_vpc_security_group_ingress_rule" "admin_alb_cloudfront" {
   count = var.enable_https_edge ? 1 : 0
 
   security_group_id = aws_security_group.admin_alb[0].id
-  description       = "CloudFront's VPC origin"
+  description       = "CloudFront VPC origin"
   ip_protocol       = "tcp"
   from_port         = 80
   to_port           = 80
@@ -54,7 +54,7 @@ resource "aws_vpc_security_group_egress_rule" "admin_alb" {
   count = var.enable_https_edge ? 1 : 0
 
   security_group_id = aws_security_group.admin_alb[0].id
-  description       = "To the admin page's pods"
+  description       = "To the admin page pods"
   ip_protocol       = "-1"
   cidr_ipv4         = module.vpc.vpc_cidr_block
 }
