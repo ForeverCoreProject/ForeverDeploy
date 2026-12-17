@@ -1,0 +1,58 @@
+# The world server with its own MySQL and the website, for chaos/world/run.sh,
+# which fills in the @...@ paths and builds ./build. Throwaway passwords.
+name: forever-world-chaos
+x-db: &db
+  DB_HOST: mysql
+  DB_USER: trinity
+  DB_PASSWORD: throwaway-db
+services:
+  mysql:
+    build: ./build/db
+    restart: unless-stopped
+    environment:
+      MYSQL_ROOT_PASSWORD: throwaway-root
+      DB_USER: trinity
+      DB_PASSWORD: throwaway-db
+    command: [--max-allowed-packet=1G, --skip-log-bin, --innodb-buffer-pool-size=512M,
+              --character-set-server=utf8mb4, --collation-server=utf8mb4_unicode_ci]
+    expose: ["3306"]
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "-utrinity", "-pthrowaway-db", "--silent"]
+      interval: 3s
+      retries: 100
+  worldserver:
+    build:
+      context: ./worldserver
+      args: {SERVER_IMAGE: "@SERVER_IMAGE@"}
+    command: ["worldserver"]
+    restart: unless-stopped
+    environment:
+      <<: *db
+      SOAP_ENABLED: "1"
+      BOT_BRIDGE: "0"
+      MMAP_PATHFINDING: "1"
+    expose: ["8085", "7878"]
+    volumes:
+      - "@GAME_DATA@:/opt/trinitycore/data:ro"
+      - "@OVERRIDES@:/opt/trinitycore/overrides:ro"
+    healthcheck:
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8085"]
+      interval: 10s
+      timeout: 5s
+      retries: 180
+    depends_on:
+      mysql: {condition: service_healthy}
+  web:
+    build: ./build/web
+    restart: unless-stopped
+    environment:
+      <<: *db
+      SOAP_PASSWORD: throwaway-soap
+      SOAP_URL: http://worldserver:7878/
+      WORLD_HOST: worldserver
+      BNET_HOST: bnetserver.invalid
+      BNET_REST_URL: https://bnetserver.invalid:8081/bnetserver
+      WOWUP_HUB: "0"
+    expose: ["8000"]
+    depends_on:
+      mysql: {condition: service_healthy}
