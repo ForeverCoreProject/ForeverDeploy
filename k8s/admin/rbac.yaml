@@ -1,0 +1,60 @@
+# The admin page's rights, one Role per namespace it works in. In a realm group: see its world servers, pods and settings,
+# and patch a Deployment (start, stop, restart; the group's Deployments are its world servers). In argocd: read the
+# applications and sync one.
+# In the Kargo project: read the stages and freight, and create promotions, which is all it can change there. Nothing
+# in kube-system or the login's own namespace, and no Secrets anywhere.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: { name: forever-admin, namespace: wow-forever-live }
+rules:
+  - { apiGroups: ["apps"], resources: ["deployments"], verbs: ["get", "list", "patch"] }
+  - { apiGroups: [""], resources: ["pods"], verbs: ["get", "list"] }
+  - { apiGroups: [""], resources: ["configmaps"], verbs: ["get"] }
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: { name: forever-admin, namespace: wow-forever-live }
+subjects: [{ kind: ServiceAccount, name: forever-admin, namespace: wow-forever-login }]
+roleRef: { apiGroup: rbac.authorization.k8s.io, kind: Role, name: forever-admin }
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: { name: forever-admin, namespace: wow-forever-ptr }
+rules:
+  - { apiGroups: ["apps"], resources: ["deployments"], verbs: ["get", "list", "patch"] }
+  - { apiGroups: [""], resources: ["pods"], verbs: ["get", "list"] }
+  - { apiGroups: [""], resources: ["configmaps"], verbs: ["get"] }
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: { name: forever-admin, namespace: wow-forever-ptr }
+subjects: [{ kind: ServiceAccount, name: forever-admin, namespace: wow-forever-login }]
+roleRef: { apiGroup: rbac.authorization.k8s.io, kind: Role, name: forever-admin }
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: { name: forever-admin, namespace: argocd }
+rules:
+  # patch: the Sync button (an operation on the application, as Argo CD's own UI starts one)
+  - { apiGroups: ["argoproj.io"], resources: ["applications"], verbs: ["get", "list", "patch"] }
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: { name: forever-admin, namespace: argocd }
+subjects: [{ kind: ServiceAccount, name: forever-admin, namespace: wow-forever-login }]
+roleRef: { apiGroup: rbac.authorization.k8s.io, kind: Role, name: forever-admin }
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: { name: forever-admin, namespace: forever-releases }
+rules:
+  - { apiGroups: ["kargo.akuity.io"], resources: ["stages", "freights"], verbs: ["get", "list"] }
+  # Kargo's own right, checked by its webhook before it accepts a promotion to a stage
+  - { apiGroups: ["kargo.akuity.io"], resources: ["stages"], verbs: ["promote"] }
+  - { apiGroups: ["kargo.akuity.io"], resources: ["promotions"], verbs: ["create", "get", "list"] }
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: { name: forever-admin, namespace: forever-releases }
+subjects: [{ kind: ServiceAccount, name: forever-admin, namespace: wow-forever-login }]
+roleRef: { apiGroup: rbac.authorization.k8s.io, kind: Role, name: forever-admin }

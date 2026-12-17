@@ -227,6 +227,12 @@ login-apply: no-old-layout build/site.sed
 	@[ -n "$${CONFIRMED:-}" ] || { $(MAKE) --no-print-directory login-diff; read -r -p "Apply the login's shared parts? [y/N] " a; [ "$$a" = y ]; }
 	@$(LOGIN_RENDER) | $(KUBECTL) apply -f -
 
+# An authenticator on an administrator's account, which the admin page requires (tools/authenticator.py). Asks first.
+.PHONY: authenticator
+authenticator:
+	@[ -n "$(EMAIL)" ] || { echo "usage: make authenticator EMAIL=<account e-mail>"; exit 1; }
+	@python3 tools/authenticator.py --context "$(CONTEXT)" "$(EMAIL)"
+
 # --- the bots' chat model -------------------------------------------------------------------------------------------
 # bot-chat in its own namespace, shared by every realm (k8s/bots). Applying it restarts no realm.
 BOTS_KUBECTL := kubectl --context $(CONTEXT) -n bots

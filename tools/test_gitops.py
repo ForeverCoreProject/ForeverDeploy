@@ -70,6 +70,7 @@ class Stages(unittest.TestCase):
         self.assertEqual(gitops.stage_of('login'), 'live')     # one login for every group: it moves with live
         self.assertIsNone(gitops.stage_of('web'))
         self.assertIsNone(gitops.stage_of('bots'))
+        self.assertIsNone(gitops.stage_of('admin'))     # the website's image: it moves with WEB_TAG
 
     def test_freight_needs_both_images_at_one_version_and_live_takes_it_from_ptr(self):
         made = gitops.kargo({'ptr': {'a-ptr-n': ['SITE_REGISTRY/forever-trinitycore']}, 'live': {'login': ['SITE_REGISTRY/forever-trinitycore']}},
@@ -109,6 +110,22 @@ class Apps(unittest.TestCase):
         self.assertNotIn('wow-x-ltr', found)
         self.assertNotIn('wow-x-ltr-normal', found)
         self.assertEqual(found['wow-x-live'], 'k8s/realms/wow-x-live')
+
+    def test_a_realm_gets_its_site_settings_made_once_and_named_in_its_overlay(self):
+        objects = [configmap(), {'kind': 'ConfigMap', 'metadata': {'name': 'overrides-normal', 'namespace': 'g'}},
+                   {'kind': 'ConfigMap', 'metadata': {'name': 'versions-normal-x', 'namespace': 'g'}}]
+        with tempfile.TemporaryDirectory() as tmp:
+            site = Path(tmp)
+            made, paths = gitops.settings_files(site, 'g-normal', objects)
+            self.assertEqual(paths, [{'path': '../../../settings/g-normal/forever-env.yaml'}, {'path': '../../../settings/g-normal/overrides.yaml'}])
+            env = made[site / 'settings/g-normal/forever-env.yaml']
+            self.assertIn('name: forever-env-normal', env)
+            self.assertIn('namespace: g', env)
+            self.assertIn('data: {}', env)
+            (site / 'settings/g-normal').mkdir(parents=True)
+            (site / 'settings/g-normal/forever-env.yaml').write_text('changed by someone')
+            made, _ = gitops.settings_files(site, 'g-normal', objects)
+            self.assertIsNone(made[site / 'settings/g-normal/forever-env.yaml'], 'an existing file is never rewritten')
 
     def test_this_repos_apps(self):
         found = set(gitops.apps())

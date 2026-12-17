@@ -1,0 +1,10 @@
+# The administrators' web page (ForeverLauncher k8s/README.md, "Admin page"): the website's image at WEB_TAG, in the
+# login's namespace, with its own ServiceAccount and the rights below. No Ingress until there is HTTPS:
+#   kubectl --context forever -n wow-forever-login port-forward svc/forever-admin 8001   then http://localhost:8001
+# Deployed by Argo CD only (make gitops): it works on Argo CD's and Kargo's own objects. A new realm group needs its
+# namespace in app/kustomization.yaml (ADMIN_GROUPS) and a Role in rbac.yaml.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - app
+  - rbac.yaml
