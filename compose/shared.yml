@@ -1,0 +1,128 @@
+# What every realm-group project shares, whichever realms it runs (forever.yml: live and PTR; ltr.yml: the LTR): the
+# game data and its sync from S3, and the bots' model. Listed first in each kind-compose file (kind-compose.yml,
+# kind-compose.ltr.yml), so its folder (compose/) is the project directory every relative path starts from.
+#
+# The project owns its volumes and its worldserver.conf ConfigMaps (named volumes become claims, configs ConfigMaps,
+# both in the project's namespace). Only the login's certificates are an existing Secret (make local-objects copies
+# forever-certs into the namespace).
+
+services:
+  # Copies the extracted game data from the private bucket onto the game-data volume. The bucket's IAM role is bound
+  # to the game-data-sync service account (EKS Pod Identity, terraform/data.tf; kind-aws's stand-in locally,
+  # local/kind-eks.yml podIdentity).
+  game-data-sync:
+    image: public.ecr.aws/aws-cli/aws-cli:${AWS_CLI_TAG}
+    restart: "no"
+    networks: [forever]
+    x-kind-compose:
+      serviceAccount: game-data-sync   # the only account the bucket's IAM role trusts
+    environment:
+      DATA_BUCKET: ${SITE_DATA_BUCKET:?set SITE_DATA_BUCKET in site.env}
+      DATA_PREFIX: ${DATA_PREFIX:-data}
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        set -eu
+        src="s3://$${DATA_BUCKET}/$${DATA_PREFIX}/"
+        # an empty or mistyped prefix must not --delete the volume's contents
+        if [ -z "$$(aws s3 ls "$$src" | head -n 1)" ]; then
+          echo "nothing at $$src: upload the extracted data folder there first" >&2
+          exit 1
+        fi
+        aws s3 sync "$$src" /data/ --delete --no-progress --only-show-errors --exclude .forever-data-synced
+        for d in dbc maps vmaps; do
+          [ -d "/data/$$d" ] || { echo "/data/$$d is missing after the sync: is $$src the data/ folder?" >&2; exit 1; }
+        done
+        date -u +%Y-%m-%dT%H:%M:%SZ > /data/.forever-data-synced
+    volumes:
+      - game-data:/data
+    deploy:
+      resources:
+        reservations: { cpus: "0.1", memory: 256M }
+        limits: { memory: 512M }
+
+  # The bots' chat model: Ollama on the GPU node group (one NVIDIA GPU), serving BOT_BRIDGE_MODEL (k8s/bots on live).
+  bot-chat:
+    image: ollama/ollama:${OLLAMA_TAG}
+    restart: unless-stopped
+    networks: [forever]
+    environment:
+      OLLAMA_HOST: 0.0.0.0:11434
+      OLLAMA_KEEP_ALIVE: "-1"           # keep the model loaded
+      OLLAMA_MAX_LOADED_MODELS: "1"     # one model at a time
+      OLLAMA_NUM_PARALLEL: "${BOT_CHAT_PARALLEL:-4}"   # local/local.env: 1 (on CPU each slot is GBs of RAM)
+      OLLAMA_CONTEXT_LENGTH: "4096"
+      LLAMA_ARG_CACHE_RAM: "0"          # no prompt cache: useless with sliding-window attention, 8 GiB by default
+    healthcheck:
+      test: ["CMD", "ollama", "list"]
+      interval: 10s
+    x-kind-compose:
+      tolerations:
+        - { key: nvidia.com/gpu, operator: Exists, effect: NoSchedule }
+    deploy:
+      placement:
+        constraints: [node.labels.forever/workload == gpu]
+      resources:
+        reservations:
+          cpus: "2"
+          memory: 4G
+          devices:
+            - { driver: nvidia, count: 1, capabilities: [gpu] }
+        limits: { memory: "${BOT_CHAT_MEMORY_LIMIT:-12G}" }
+    volumes:
+      - bot-chat-models:/root/.ollama
+
+  # Local target only (profile local-gpu, which make local-up enables): the bots' model on this Mac's GPU. kind-aws's
+  # gpu node group runs in the krunkit VM, which hands its containers the Apple GPU as Vulkan (/dev/dri, "Virtio-GPU
+  # Venus"); Ollama's arm64 build has no Vulkan backend, so llama.cpp serves the model instead, from RamaLama's image
+  # (its Mesa is the one krunkit needs). Ollama stays the model store: llama-gpu reads the model BOT_BRIDGE_MODEL
+  # names from bot-chat's volume. Privileged: a pod reaches /dev/dri only through its device cgroup. Measured
+  # 2026-12-14 with gemma4:12b: 47 tokens/s, against 6.5 for Ollama on the same node's CPU. Keep the krunkit VM at
+  # 32 GB: at 60 GB every GPU model load failed.
+  llama-gpu:
+    profiles: [local-gpu]
+    image: quay.io/ramalama/ramalama:${RAMALAMA_TAG}
+    restart: unless-stopped
+    networks: [forever]
+    privileged: true
+    entrypoint: [/bin/sh, -c]
+    command:
+      - |
+        set -e
+        model="$$(python3 - "$$BOT_BRIDGE_MODEL" <<'PY'
+        import json, sys
+        name, _, tag = sys.argv[1].partition(":")
+        root = "/models/models"
+        with open(f"{root}/manifests/registry.ollama.ai/library/{name}/{tag or 'latest'}") as f:
+            layer = next(l for l in json.load(f)["layers"] if l["mediaType"] == "application/vnd.ollama.image.model")
+        print(f"{root}/blobs/" + layer["digest"].replace(":", "-"))
+        PY
+        )"
+        exec llama-server -m "$$model" -ngl 99 -c 4096 --parallel 1 --host 0.0.0.0 --port 8080 --jinja
+    environment:
+      BOT_BRIDGE_MODEL: ${BOT_BRIDGE_MODEL:-gemma4:12b}
+    healthcheck:
+      test: ["CMD", "curl", "-fs", "http://127.0.0.1:8080/health"]
+      interval: 10s
+    x-kind-compose:
+      tolerations:
+        - { key: nvidia.com/gpu, operator: Exists, effect: NoSchedule }
+    deploy:
+      placement:
+        constraints: [node.labels.forever/workload == gpu]
+      resources:
+        reservations: { cpus: "1", memory: 2G }
+    volumes:
+      - bot-chat-models:/models:ro
+
+networks:
+  forever: {}
+
+volumes:
+  # ReadWriteOnce, read by every world server of the project: on a cluster they all run on the node holding it
+  game-data:
+  bot-chat-models:
+
+secrets:
+  forever-certs:
+    external: true

@@ -1,20 +1,22 @@
-# kind-compose targets for docker-compose.eks.yml. See that file's header.
+# kind-compose targets for project "forever" (forever.yml: the login, live and the PTR). The LTR is
+# kind-compose.ltr.yml.
 #
-# Both targets run the same compose files with the same settings; only the cluster differs. local is the forever EKS
-# cluster's shape on this machine (local/kind-eks.yml, built by kind-eks, which adds the kind-forever context to your
-# kubeconfig): the same node groups, gp3, the RDS endpoint name, the data bucket and its Pod Identity association, and
-# the NLB class, served by local stand-ins. The one setting that differs is the realm's public address
-# (local/local.env). make local-up.
+# Both targets run the same compose files with the same settings; only the cluster differs.
+# - eks: the remote cluster, in a namespace of its own (the kustomize realms keep theirs). make kc-dry-run; kc-up
+#   refuses it: moving the remote deployment from kustomize to compose is not decided (README, "kind-compose"). Its
+#   load balancer is a new one, never the live login's or a realm group's, so even a mistaken up takes no address.
+# - local: everything on this machine's kind cluster when there is no remote deployment (local/kind-eks.yml, built by
+#   kind-aws, which adds the kind-forever context): the same node groups, gp3, the RDS endpoint name, the data bucket
+#   and its Pod Identity association, and the NLB class, served by local stand-ins. make local-up.
 name: forever
-compose: [docker-compose.yml, docker-compose.eks.yml]
+compose: [shared.yml, forever.yml]
 targets:
   eks:
     context: forever
-    namespace: forever
+    namespace: forever-compose
     registry: SITE_REGISTRY
     storageClass: gp3
-    # the live "game" NLB: same name and Elastic IPs, so the players' address never changes
-    publish: &game-nlb
+    publish:
       type: loadBalancer
       name: game
       loadBalancerClass: service.k8s.aws/nlb
@@ -22,12 +24,14 @@ targets:
         service.beta.kubernetes.io/aws-load-balancer-type: external
         service.beta.kubernetes.io/aws-load-balancer-scheme: internet-facing
         service.beta.kubernetes.io/aws-load-balancer-nlb-target-type: ip
-        service.beta.kubernetes.io/aws-load-balancer-name: forever-game
-        service.beta.kubernetes.io/aws-load-balancer-eip-allocations: "SITE_GAME_EIP_ALLOCATIONS"
+        service.beta.kubernetes.io/aws-load-balancer-name: forever-compose
         service.beta.kubernetes.io/aws-load-balancer-target-group-attributes: preserve_client_ip.enabled=true
         service.beta.kubernetes.io/aws-load-balancer-attributes: load_balancing.cross_zone.enabled=true
   local:
     context: kind-forever
     namespace: forever
     storageClass: gp3
-    publish: *game-nlb
+    publish:
+      type: loadBalancer
+      name: game
+      loadBalancerClass: service.k8s.aws/nlb

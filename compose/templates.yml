@@ -1,0 +1,105 @@
+# The services every realm group's compose file extends (forever.yml, ltr.yml): the login, one world server and its
+# bot-bridge. Nothing here runs by itself; a group's file names each realm's services and adds what is the realm's own:
+# its image tags, its settings (env_file: the flavor's and the realm's realm.env, rendered into build/env/ with your
+# site's values), its world port, its worldserver.conf and its bot bridge folder.
+#
+# They mirror the kustomize objects that run live (k8s/login/bnetserver.yaml, k8s/world/world.yaml): the same image,
+# the same settings files and the same resources, so a realm behaves the same whichever path started it.
+
+x-trinity-env: &trinity-env
+  # forever-secrets on the cluster; secrets.env here
+  DB_PASSWORD: ${DB_PASSWORD:?set DB_PASSWORD in secrets.env}
+
+services:
+  login:
+    command: ["bnetserver"]
+    networks: [forever]
+    restart: unless-stopped
+    environment:
+      <<: *trinity-env
+    # bnetserver refuses to start if it cannot resolve the LoginREST hostname itself
+    extra_hosts:
+      - "trinity.actual.battle.net:127.0.0.1"
+    ports:
+      - "1119:1119"
+      - "8081:8081"
+    deploy:
+      resources:
+        reservations: { cpus: "0.1", memory: 128M }
+        limits: { memory: 512M }
+    secrets:
+      - source: forever-certs
+        target: /opt/trinitycore/certs
+
+  world:
+    command: ["worldserver"]
+    networks: [forever]
+    restart: unless-stopped
+    depends_on:
+      game-data-sync:
+        condition: service_completed_successfully
+    environment:
+      <<: *trinity-env
+      SOAP_ENABLED: "1"   # for the website (account creation); port 7878 is never published
+      PACKET_LOG: "0"
+      # bot-chat in this project, not the bots namespace the realm.env names (local/local.env: llama-gpu)
+      BOT_BRIDGE_URL: ${BOT_BRIDGE_URL:-http://bot-chat:11434/v1}
+    # listening = the database updates are applied and the realm is in the list. The first start imports every
+    # database, hence the many retries.
+    healthcheck:
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/$${WORLD_PORT:-8085}"]
+      interval: 10s
+      timeout: 5s
+      retries: 180
+    # interactive console: kind-compose attach <service>
+    stdin_open: true
+    tty: true
+    stop_grace_period: 2m   # time to save players and bots
+    deploy:
+      resources:
+        # ~6.8 GB peak with the bots; CPU is not capped so their bursts are not throttled. local/local.env lowers the
+        # reservation so a group's world servers fit this machine's VM.
+        reservations: { cpus: "${WORLD_CPU:-1}", memory: "${WORLD_MEMORY:-7G}" }
+        limits: { memory: 10G }
+    volumes:
+      - game-data:/opt/trinitycore/data:ro
+
+  # Bot chat: reads its world server's bridge folder and asks the bots' model. Every realm of a project uses one model
+  # (BOT_BRIDGE_MODEL, interpolated): compose cannot read it from each realm's own realm.env.
+  bot-bridge:
+    networks: [forever]
+    restart: unless-stopped
+    command:
+      - /bridge
+      - --url
+      - ${BOT_BRIDGE_URL:-http://bot-chat:11434/v1}
+      - --model
+      - ${BOT_BRIDGE_MODEL:-gemma4:12b}
+      - --keep-alive
+      - server
+    deploy:
+      resources:
+        reservations: { cpus: "0.05", memory: 64M }
+        limits: { memory: 256M }
+
+  # Keeps the group's realms listed: bnetserver marks a realm offline when its world server misses a heartbeat
+  # (k8s/world/world.yaml's realm-keep-online, one for every realm of the project). REALM_IDS: the project's realm ids.
+  keep-online:
+    image: mysql:${MYSQL_TAG}
+    networks: [forever]
+    restart: unless-stopped
+    environment:
+      <<: *trinity-env
+      DB_USER: ${DB_USER:-trinity}
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        while true; do
+          MYSQL_PWD="$$DB_PASSWORD" mysql -h"$$DB_HOST" -u"$$DB_USER" \
+            -e "UPDATE auth.realmlist SET flag=0 WHERE id IN ($$REALM_IDS) AND flag<>0;" || true
+          sleep 60
+        done
+    deploy:
+      resources:
+        reservations: { cpus: "0.01", memory: 32M }
+        limits: { memory: 128M }

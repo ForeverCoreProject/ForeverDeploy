@@ -39,6 +39,10 @@ spec:
               CREATE DATABASE IF NOT EXISTS playerbot_rp    DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci;
               CREATE DATABASE IF NOT EXISTS characters_ptr  DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
               CREATE DATABASE IF NOT EXISTS playerbot_ptr   DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci;
+              CREATE DATABASE IF NOT EXISTS characters_ptr_pvp DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+              CREATE DATABASE IF NOT EXISTS playerbot_ptr_pvp  DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci;
+              CREATE DATABASE IF NOT EXISTS characters_ptr_rp  DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+              CREATE DATABASE IF NOT EXISTS playerbot_ptr_rp   DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci;
               CREATE DATABASE IF NOT EXISTS world_ptr       DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
               CREATE DATABASE IF NOT EXISTS hotfixes_ptr    DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
               CREATE USER IF NOT EXISTS '$DB_USER'@'%' IDENTIFIED BY '$DB_PASSWORD';
@@ -53,6 +57,10 @@ spec:
               GRANT ALL PRIVILEGES ON playerbot_rp.* TO '$DB_USER'@'%';
               GRANT ALL PRIVILEGES ON characters_ptr.* TO '$DB_USER'@'%';
               GRANT ALL PRIVILEGES ON playerbot_ptr.* TO '$DB_USER'@'%';
+              GRANT ALL PRIVILEGES ON characters_ptr_pvp.* TO '$DB_USER'@'%';
+              GRANT ALL PRIVILEGES ON playerbot_ptr_pvp.* TO '$DB_USER'@'%';
+              GRANT ALL PRIVILEGES ON characters_ptr_rp.* TO '$DB_USER'@'%';
+              GRANT ALL PRIVILEGES ON playerbot_ptr_rp.* TO '$DB_USER'@'%';
               GRANT ALL PRIVILEGES ON world_ptr.* TO '$DB_USER'@'%';
               GRANT ALL PRIVILEGES ON hotfixes_ptr.* TO '$DB_USER'@'%';
               FLUSH PRIVILEGES;
