@@ -28,7 +28,7 @@ the buckets and the AWS profile live in your own `site.env`, and the passwords i
 | `k8s/web/` | The website: ForeverLauncher's `k8s/` at a pinned commit, plus everything in `website/` |
 | `k8s/login/` | The central login's shared parts: `login-db-tunnel`, the way in to the auth database for realms outside the cluster |
 | `k8s/jobs/` | One-shot Jobs run by hand (`rds-init`) |
-| `compose/` | The same realm as compose services (local) and through kind-compose onto EKS |
+| `compose/` | The realms as compose services through kind-compose: `forever.yml` (login, live, PTR) and `ltr.yml` (the LTR) |
 | `app/` | Forever Control, the desktop app for server administrators (see "Forever Control") |
 | `terraform/` | The cluster, node groups, RDS, ECR, data bucket, GitHub OIDC roles |
 | `shared/mysql-init/` | Database bootstrap for a local MySQL (compose `local-db` profile) |
@@ -358,17 +358,17 @@ and the characters stay with their realm. The live website is the only one: sign
 addons and news serve every realm.
 
 - **A realm in this cluster** uses the auth database directly (`DB_HOST`).
-- **A realm elsewhere** (the test realm of `make local-up LOCAL_LOGIN=live`) points only its auth database at the login
+- **A realm elsewhere** (none today: the LTR has a login of its own) points only its auth database at the login
   (`AUTH_DB_HOST`, ForeverCore's entrypoint, "Central login") and keeps its characters, world, hotfixes and bots in its
   own database. RDS is private, so it comes in through `login-db-tunnel` (`k8s/login`, `make login-apply`) with a
   `kubectl port-forward` on your own cluster credentials: nothing is exposed outside the cluster. Such a realm applies
   no auth updates (a test build never migrates the live accounts) and runs no bnetserver of its own.
-- **A test realm** sets `REALM_SECURITY` (local/local.env: 3, administrators): the login leaves it out of every other
+- **A test realm** sets `REALM_SECURITY` (the PTR's realm.env: 3, administrators): the login leaves it out of every other
   account's realm list. The login reads only an account's level for **all** realms (`account_access.RealmID` -1), so an
   administrator of one realm alone does not see it. Its realm list entry points at its own address (127.0.0.1 for the local realm), so only the
   machine that runs it can play on it.
-- **Realm ids are unique across the login.** The test realm is 74 (`local/local.env`; `make local-up` refuses an id a
-  realm under `realms/` uses). Avoid 71–73, which an auth update deletes.
+- **Realm ids are unique across the login.** `tools/realm.py` chooses them; the LTR reuses live's (70, 75, 76) only
+  because it has a login of its own. Avoid 71–73, which an auth update deletes.
 - Bots on a second realm reuse the bot accounts the first realm created (ForeverCore adopts them), with their
   characters on that realm.
 
@@ -398,6 +398,9 @@ To try a server build before it is released: push its image into the cluster (`k
 <image>`), then `make login-apply realm-apply REALM=wow-forever-ltr/<ruleset> CONTEXT=kind-forever SERVER_TAG=<tag>` (or
 each ruleset in turn). Play it with a launcher built for 127.0.0.1 (ForeverLauncher's local build); the released
 launcher logs in to the live login and does not see the LTR.
+
+The LTR also runs as compose services, from its own compose file (`compose/ltr.yml`): `make local-up KC_PROJECT=ltr
+LOCAL_SERVER_TAG=<tag>`, its normal realm alone unless `LTR_RULESETS="normal pvp rp"`. See "kind-compose".
 
 ## The bots' namespace
 
@@ -440,51 +443,68 @@ client build and game data, and its own login server (3.3.5 uses `authserver`, n
 
 ## kind-compose
 
-`compose/kind-compose.yml` has two targets that run the same compose files with the same settings:
+The realms also run as compose services, through [kind-compose](https://github.com/blairham/kind-compose), in two
+projects, each with its own compose file and its own kind-compose file:
 
-- **eks**, the live cluster. `make kc-dry-run` is a server-side dry run and changes nothing; today it is clean except
-  three Service `clusterIP` conflicts (worldserver, bnetserver, bot-chat), which are the cut-over from the kustomize
-  objects. That cut-over is not decided, so `kc-up` and `kc-down` refuse this target; the plan and what was found
-  so far are in `docs/kind-compose-cutover.md`.
-- **local**, in the same cluster's shape on this machine, with its own login and two realms or as a test realm of the
-  live login ("Two ways to run it" below): `local/kind-eks.yml` describes it for
-  [kind-eks](https://github.com/blairham/kind-eks) — the node groups, `gp3`, the NLB class, the RDS endpoint, the data bucket,
-  the ECR registry, the website's ALB Ingress and game-data-sync's Pod Identity association, each served by a local stand-in, with your site's values filled in from
-  `site.env`. What differs is in `local/local.env`: `PUBLIC_ADDRESS`, the realm's own id and name on the login, and its
-  auth database (the live one, through the login tunnel).
+| Project | Compose file | Runs | Targets |
+|---|---|---|---|
+| `forever` (`KC_PROJECT=forever`, the default) | `compose/forever.yml` | the login, live (normal, pvp, rp) and the PTR (normal, pvp, rp; locally normal alone) | `eks` (the remote cluster, namespace `forever-compose`), `local` (namespace `forever`) |
+| `forever-ltr` (`KC_PROJECT=ltr`) | `compose/ltr.yml` | the LTR: its own login and its normal realm (pvp, rp on request) | `local` only (namespace `forever-ltr`) |
+
+**Rulesets.** On this machine the PTR and the LTR run their normal realm alone; their pvp and rp are for testing more
+than one realm, and are compose profiles (`ptr-pvp`, `ptr-rp`, `ltr-pvp`, `ltr-rp`) that `PTR_RULESETS` and
+`LTR_RULESETS` turn on: `make local-up PTR_RULESETS="normal pvp rp"`, `make local-up KC_PROJECT=ltr LTR_RULESETS="normal
+pvp"`. On the remote cluster the PTR runs all three (`PTR_RULESETS` defaults to `normal pvp rp` there). Each list must
+include `normal`, which the group's other realms wait for. Live always runs all three. `keep-online` marks only the
+realms that run.
+
+So with no remote deployment, `make local-up` runs everything on this machine; with one, `make local-up KC_PROJECT=ltr`
+runs the LTR beside it. Both projects publish the same ports on 127.0.0.1 and use the same RDS stand-in's databases,
+so run one of them at a time (`make local-down` first).
+
+Both put `compose/shared.yml` (game data and its sync, the bots' model) first, and each realm's two services (world
+server, bot-bridge) extend `compose/templates.yml`. Nothing about a realm is copied into compose: its settings are its
+`realm.env` (`env_file`, rendered with your site's values into `build/env/`), its `worldserver.conf` a config of its
+own, and its image tags its `versions.env` (as `<GROUP>_<RULESET>_WORLDSERVER_TAG`, `build/env/realm-tags.env`).
+A group's pvp and rp world servers start once its normal one is listening, so they never race it for the shared
+databases' updates (#53). Adding a ruleset with `tools/realm.py` also means adding its services, config, bridge volume
+and realm id to the project's compose file.
+
+The **eks** target is for `make kc-dry-run` alone: moving the remote deployment from the kustomize objects to compose
+is not decided, so `kc-up` and `kc-down` refuse it. Its load balancer is a new one (`forever-compose`), never an
+address players use. The cut-over notes from the single-realm days are in `docs/kind-compose-cutover.md`.
+
+The **local** target is the same cluster's shape on this machine: `local/kind-eks.yml` describes it for
+[kind-eks](https://github.com/blairham/kind-eks) — the node groups, `gp3`, the NLB class, the RDS endpoint, the data
+bucket, the ECR registry, the website's ALB Ingress and game-data-sync's Pod Identity association, each served by a
+local stand-in, with your site's values filled in from `site.env` and this machine's addresses from `local/site.env`.
+What else differs is in `local/local.env`: the bots' model on this Mac's GPU, and smaller world server reservations, so
+six fit the colima VM.
 
 ```sh
 brew install blairham/tap/kind-eks   # once (0.2.0 or later: brew upgrade kind-eks)
-make local-up       # cluster, ECR images, external objects, game data, databases, then kind-compose up
+make kc-config                       # the project fully resolved (KC_PROJECT=ltr: the LTR's); changes nothing
+make local-up                        # cluster, ECR images, objects, game data, databases, kind-compose up, website, model
+make local-up KC_PROJECT=ltr         # the LTR instead
 make kc-ps KC_TARGET=local
-make local-down     # the services (and the login tunnel); the cluster, databases and data stay
-make local-delete   # everything
+make local-down                      # the project's services; the cluster, databases and data stay
+make local-delete                    # everything
 ```
 
-Two ways to run it:
-
-- **`LOCAL_LOGIN=own`** (the default): one login and two realms, all on this machine, to try a change to the login or
-  the realms before live. Realm 70 **Forever** has the bnetserver and the auth database, as live; realm 74 **LTR**
-  (`127.0.0.1:8095`) keeps its databases on a second RDS stand-in and joins that login exactly as it joins the
-  live one. Accounts are this login's own: sign up on the local website (`http://127.0.0.1:8088`), and play with a
-  launcher built for `127.0.0.1` (ForeverLauncher's `FOREVER_SERVER_ADDRESS`, `FOREVER_WEBSITE` and `FOREVER_PROFILE`).
-- **`LOCAL_LOGIN=live`**: the test realm alone, on the live login. Needs `make login-apply` once (`login-db-tunnel` in
-  the live cluster; restarts no realm). Play with the ordinary launcher: an administrator account sees **LTR**
-  in the realm list. The realm writes to the live auth database only what any realm does (its own realm list
-  row and online state, its characters' counts, and the bot accounts its bots need). The tunnel is a `kubectl
-  port-forward` on your AWS credentials: when they expire the realm loses its accounts until `make local-up` runs again.
-
-With `LOCAL_LOGIN=own` the login API is on 127.0.0.1:8081 and also on `LOCAL_LOGIN_PORT` (18081), for a machine where
-another tool holds 8081 (kind-eks cannot tell, blairham/kind-eks#11).
+Each project's login has its own accounts: sign up on the local website (`http://127.0.0.1:8088`), and play with a
+launcher built for `127.0.0.1` (ForeverLauncher's `FOREVER_SERVER_ADDRESS`, `FOREVER_WEBSITE` and `FOREVER_PROFILE`), or
+with the released one logged in to live as an administrator, which also lists the LTR while it runs. The login API is on
+127.0.0.1:8081 and also on `LOCAL_LOGIN_PORT` (18081), for a machine where another tool holds 8081 (kind-eks cannot
+tell, blairham/kind-eks#11).
 
 `LOCAL_SERVER_TAG=<tag>` and `LOCAL_WEB_TAG=<tag>` run another server or website image from docker (a branch's build),
 and `LOCAL_MODEL=0` leaves out the bots' model. `local-up` only reads from AWS: the images from ECR, the game data
-from the bucket and `forever-certs` from the live cluster. Every step re-runs safely. kind-eks pulls its own
-image (`ghcr.io/blairham/kind-eks`, at the installed version) the first time it needs it, and adds the
-`kind-forever` context to your kubeconfig without changing your current one. To run a kind-eks checkout instead, pass
-`KIND_EKS=<path to its build/kind-eks>` and build its image there first (`make image`).
+from the bucket and `forever-certs` from the remote cluster (`REMOTE_CONTEXT`, `forever`). Every step re-runs safely.
+kind-eks pulls its own image (`ghcr.io/blairham/kind-eks`, at the installed version) the first time it needs it, and
+adds the `kind-forever` context to your kubeconfig without changing your current one. To run a kind-eks checkout
+instead, pass `KIND_EKS=<path to its build/kind-eks>` and build its image there first (`make image`).
 
-The realm's images reach the cluster as they do on EKS: `local-up` pulls them from ECR into docker and `kind-eks push`es
+The images reach the cluster as they do on EKS: `local-up` pulls them from ECR into docker and `kind-eks push`es
 them into the cluster's ECR stand-in, from which every node pulls them by their ECR names; an image that was never
 pushed fails to pull. A cluster created by kind-eks before 0.1.0 cannot use the stand-in (`create` says so):
 `make local-delete`, then `make local-up`.

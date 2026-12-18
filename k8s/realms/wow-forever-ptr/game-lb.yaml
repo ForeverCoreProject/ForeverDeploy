@@ -18,3 +18,5 @@ spec:
   selector: { app: world }
   ports:
     - { name: normal, port: 8095, targetPort: world-normal, protocol: TCP }
+    - { name: pvp, port: 8096, targetPort: world-pvp, protocol: TCP }
+    - { name: rp, port: 8097, targetPort: world-rp, protocol: TCP }

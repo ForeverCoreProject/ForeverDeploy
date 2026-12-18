@@ -1,0 +1,138 @@
+# Project "forever": everything a remote deployment runs, as compose services on one cluster: the central login and
+# the realm groups wow-forever-live (normal, pvp, rp) and wow-forever-ptr (normal, pvp, rp). kind-compose.yml runs it
+# with shared.yml before it, on EKS (target eks) or on this machine's kind cluster when there is no remote deployment
+# (target local). The LTR has a project of its own (ltr.yml).
+#
+# Every realm here is a directory under realms/: its settings are that realm.env (env_file, rendered into build/env/ by
+# make kc-render), its worldserver.conf that overrides/worldserver.conf, its image tags that versions.env (as
+# <GROUP>_<RULESET>_WORLDSERVER_TAG, build/env/realm-tags.env). Adding a ruleset (tools/realm.py add) also means adding
+# its two services, its config and its bridge volume here.
+#
+# The PTR's pvp and rp are behind the profiles ptr-pvp and ptr-rp: the Makefile turns on those PTR_RULESETS names. Its
+# default is every ruleset on the remote cluster and normal alone on this machine (PTR_RULESETS="normal pvp rp" to try
+# more than one realm locally). keep-online marks only the realms that run (KC_REALM_IDS, from make kc-render).
+#
+# A group's first realm (normal) applies the shared databases' updates (auth, and the group's world and hotfixes); the
+# group's other realms start once it is listening, so they never race it for the same database (ForeverDeploy #53).
+
+services:
+  login:
+    extends: { file: templates.yml, service: login }
+    image: ${SITE_REGISTRY}/${SERVER_IMAGE}:${BNETSERVER_TAG}
+    # the login's settings are the first realm's (k8s/login), with the login's own address
+    env_file: [../build/env/flavors_forever_flavor.env, ../build/env/realms_wow-forever-live_normal_realm.env]
+    environment:
+      PUBLIC_ADDRESS: ${SITE_PUBLIC_ADDRESS:?set SITE_PUBLIC_ADDRESS in site.env}
+    depends_on:
+      world-live-normal: { condition: service_healthy }
+
+  keep-online:
+    extends: { file: templates.yml, service: keep-online }
+    env_file: [../build/env/realms_wow-forever-live_normal_realm.env]
+    environment:
+      REALM_IDS: ${KC_REALM_IDS:?make kc-render writes KC_REALM_IDS}
+
+  # --- wow-forever-live ----------------------------------------------------------------------------------------------
+  world-live-normal:
+    extends: { file: templates.yml, service: world }
+    image: ${SITE_REGISTRY}/${SERVER_IMAGE}:${LIVE_NORMAL_WORLDSERVER_TAG}
+    env_file: [../build/env/flavors_forever_flavor.env, ../build/env/realms_wow-forever-live_normal_realm.env]
+    ports: ["8085:8085"]
+    configs: [{ source: overrides-live-normal, target: /opt/trinitycore/overrides/worldserver.conf }]
+    volumes: [bridge-live-normal:/opt/trinitycore/bridge]
+  bot-bridge-live-normal:
+    extends: { file: templates.yml, service: bot-bridge }
+    image: ${SITE_REGISTRY}/forever-bot-bridge:${LIVE_NORMAL_BOT_BRIDGE_TAG}
+    volumes: [bridge-live-normal:/bridge]
+
+  world-live-pvp:
+    extends: { file: templates.yml, service: world }
+    image: ${SITE_REGISTRY}/${SERVER_IMAGE}:${LIVE_PVP_WORLDSERVER_TAG}
+    env_file: [../build/env/flavors_forever_flavor.env, ../build/env/realms_wow-forever-live_pvp_realm.env]
+    depends_on:
+      world-live-normal: { condition: service_healthy }
+    ports: ["8086:8086"]
+    configs: [{ source: overrides-live-pvp, target: /opt/trinitycore/overrides/worldserver.conf }]
+    volumes: [bridge-live-pvp:/opt/trinitycore/bridge]
+  bot-bridge-live-pvp:
+    extends: { file: templates.yml, service: bot-bridge }
+    image: ${SITE_REGISTRY}/forever-bot-bridge:${LIVE_PVP_BOT_BRIDGE_TAG}
+    volumes: [bridge-live-pvp:/bridge]
+
+  world-live-rp:
+    extends: { file: templates.yml, service: world }
+    image: ${SITE_REGISTRY}/${SERVER_IMAGE}:${LIVE_RP_WORLDSERVER_TAG}
+    env_file: [../build/env/flavors_forever_flavor.env, ../build/env/realms_wow-forever-live_rp_realm.env]
+    depends_on:
+      world-live-normal: { condition: service_healthy }
+    ports: ["8087:8087"]
+    configs: [{ source: overrides-live-rp, target: /opt/trinitycore/overrides/worldserver.conf }]
+    volumes: [bridge-live-rp:/opt/trinitycore/bridge]
+  bot-bridge-live-rp:
+    extends: { file: templates.yml, service: bot-bridge }
+    image: ${SITE_REGISTRY}/forever-bot-bridge:${LIVE_RP_BOT_BRIDGE_TAG}
+    volumes: [bridge-live-rp:/bridge]
+
+  # --- wow-forever-ptr: its own world and hotfixes databases (world_ptr, hotfixes_ptr), administrators only --------
+  world-ptr-normal:
+    extends: { file: templates.yml, service: world }
+    image: ${SITE_REGISTRY}/${SERVER_IMAGE}:${PTR_NORMAL_WORLDSERVER_TAG}
+    env_file: [../build/env/flavors_forever_flavor.env, ../build/env/realms_wow-forever-ptr_normal_realm.env]
+    depends_on:
+      world-live-normal: { condition: service_healthy }   # the auth database's updates are live normal's
+    ports: ["8095:8095"]
+    configs: [{ source: overrides-ptr-normal, target: /opt/trinitycore/overrides/worldserver.conf }]
+    volumes: [bridge-ptr-normal:/opt/trinitycore/bridge]
+  bot-bridge-ptr-normal:
+    extends: { file: templates.yml, service: bot-bridge }
+    image: ${SITE_REGISTRY}/forever-bot-bridge:${PTR_NORMAL_BOT_BRIDGE_TAG}
+    volumes: [bridge-ptr-normal:/bridge]
+
+  world-ptr-pvp:
+    profiles: [ptr-pvp]
+    extends: { file: templates.yml, service: world }
+    image: ${SITE_REGISTRY}/${SERVER_IMAGE}:${PTR_PVP_WORLDSERVER_TAG}
+    env_file: [../build/env/flavors_forever_flavor.env, ../build/env/realms_wow-forever-ptr_pvp_realm.env]
+    depends_on:
+      world-ptr-normal: { condition: service_healthy }
+    ports: ["8096:8096"]
+    configs: [{ source: overrides-ptr-pvp, target: /opt/trinitycore/overrides/worldserver.conf }]
+    volumes: [bridge-ptr-pvp:/opt/trinitycore/bridge]
+  bot-bridge-ptr-pvp:
+    profiles: [ptr-pvp]
+    extends: { file: templates.yml, service: bot-bridge }
+    image: ${SITE_REGISTRY}/forever-bot-bridge:${PTR_PVP_BOT_BRIDGE_TAG}
+    volumes: [bridge-ptr-pvp:/bridge]
+
+  world-ptr-rp:
+    profiles: [ptr-rp]
+    extends: { file: templates.yml, service: world }
+    image: ${SITE_REGISTRY}/${SERVER_IMAGE}:${PTR_RP_WORLDSERVER_TAG}
+    env_file: [../build/env/flavors_forever_flavor.env, ../build/env/realms_wow-forever-ptr_rp_realm.env]
+    depends_on:
+      world-ptr-normal: { condition: service_healthy }
+    ports: ["8097:8097"]
+    configs: [{ source: overrides-ptr-rp, target: /opt/trinitycore/overrides/worldserver.conf }]
+    volumes: [bridge-ptr-rp:/opt/trinitycore/bridge]
+  bot-bridge-ptr-rp:
+    profiles: [ptr-rp]
+    extends: { file: templates.yml, service: bot-bridge }
+    image: ${SITE_REGISTRY}/forever-bot-bridge:${PTR_RP_BOT_BRIDGE_TAG}
+    volumes: [bridge-ptr-rp:/bridge]
+
+configs:
+  overrides-live-normal: { file: ../realms/wow-forever-live/normal/overrides/worldserver.conf }
+  overrides-live-pvp: { file: ../realms/wow-forever-live/pvp/overrides/worldserver.conf }
+  overrides-live-rp: { file: ../realms/wow-forever-live/rp/overrides/worldserver.conf }
+  overrides-ptr-normal: { file: ../realms/wow-forever-ptr/normal/overrides/worldserver.conf }
+  overrides-ptr-pvp: { file: ../realms/wow-forever-ptr/pvp/overrides/worldserver.conf }
+  overrides-ptr-rp: { file: ../realms/wow-forever-ptr/rp/overrides/worldserver.conf }
+
+volumes:
+  # each world server's bot bridge folder, shared with its bot-bridge (and the bots' personas and memories)
+  bridge-live-normal:
+  bridge-live-pvp:
+  bridge-live-rp:
+  bridge-ptr-normal:
+  bridge-ptr-pvp:
+  bridge-ptr-rp:
