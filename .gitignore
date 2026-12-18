@@ -7,3 +7,5 @@ build/
 secrets.env
 *.secret.env
 __pycache__/
+# the Kargo CLI's login and port-forward for this cluster (tools/bin/kargo)
+.kargo/
