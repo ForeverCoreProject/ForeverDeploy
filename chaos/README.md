@@ -29,3 +29,42 @@ still passed.
 
 Not covered yet: the world server and bnetserver, sign-up (it needs the world server's SOAP), and a MySQL that
 is down rather than unreachable.
+
+## The world server without MySQL
+
+`chaos/world/run.sh` cuts the world server off from its MySQL for each length given, on a kind cluster of its
+own per length, and prints what followed: when the website (`/api/status`, `online`) saw it go down and come back,
+and each restart, in seconds since the cut. It runs the released server image with the game data, its own empty
+databases (the server fills them on first start, about 4 minutes), and the website.
+
+```sh
+chaos/world/run.sh 20s 90s            # bots on: the live realm's settings (REALM, default wow-forever-live/normal)
+BOTS=off chaos/world/run.sh 90s       # bots off
+```
+
+It needs, besides what the website's tests need:
+
+- **The server image in local docker**, `forever-trinitycore:<the realm's WORLDSERVER_TAG>` (`SERVER_IMAGE` names
+  another). Pull it from your registry once and tag it without the registry:
+  ```sh
+  aws ecr get-login-password | docker login --username AWS --password-stdin <registry>
+  docker pull <registry>/forever-trinitycore:<tag> && docker tag <registry>/forever-trinitycore:<tag> forever-trinitycore:<tag>
+  docker logout <registry>
+  ```
+- **The game data** in `build/game-data` (`GAME_DATA` says otherwise): `dbc`, `maps`, `vmaps`, and `mmaps` for the bots.
+- **About 10 GB for docker**: the world server takes 5.2 GB with bots off and 6.7 GB with them on, MySQL 1.4 GB.
+
+Measured with v0.1.43-rc.5 (#49):
+
+| Cut off | Bots | Crashed at | Offline |
+|---|---|---|---|
+| 20 s | off | no | never |
+| 90 s | off | t+80 s | 20 s |
+| 20 s | on | no | never |
+| 45 s | on | no | never |
+| 90 s | on | t+61 s | 62 s |
+
+The world thread blocks on its first query after the cut, and after `MaxCoreStuckTime` (60 s) the freeze detector
+crashes the server on purpose (`World Thread hangs for 60054 ms, forcing a crash!`). With bots on it queries almost at
+once, so the limit is between 45 s and a minute from the start of an outage, then about a minute down. The bots
+here had no players to follow; the server held no players either.
