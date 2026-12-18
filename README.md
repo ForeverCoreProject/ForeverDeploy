@@ -135,6 +135,10 @@ Things to know:
   until a release changes the login database: hold such a release on the PTR until it goes live.
 - Nothing has a public address: `kubectl port-forward -n argocd svc/argocd-server 8080:80` and `kubectl port-forward -n kargo
   svc/kargo-api 8081:80` open their web pages. Kargo's admin password is `terraform output -raw kargo_admin_password`.
+- The `kargo` CLI: `make kargo-login`, then `tools/bin/kargo …` (for example `tools/bin/kargo get stages --project
+  forever-releases`). It keeps this cluster's login in `.kargo/` (git-ignored), apart from any other Kargo's in
+  `~/.config/kargo`, and opens its own port-forward to kargo-api (`make kargo-stop` closes it). With direnv, an `.envrc`
+  holding `PATH_add tools/bin` makes a plain `kargo` in this folder the same.
 - Fargate makes a VM per pod, sized from the pod's requests plus 256Mi and rounded up, so every container states its
   requests; the three together cost tens of dollars a month.
 

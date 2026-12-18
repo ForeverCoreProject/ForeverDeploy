@@ -23,6 +23,8 @@
 #   make kc-dry-run      the realm through kind-compose onto EKS, server-side dry run (KC_TARGET=local: this machine)
 #   make gitops          write what Argo CD and Kargo read into your site repo (SITE_DIR), then check it against make render
 #   make gitops-check    only the check
+#   make kargo-login     the kargo CLI for this cluster (tools/bin/kargo, config in .kargo/), logged in as the Kargo admin
+#   make kargo-stop      close its port-forward to kargo-api
 #   make app             Forever Control (app/): realms, deploys and accounts in a window, for server administrators
 #   make local-up        the realm on an EKS-shaped kind cluster on this machine (local/kind-eks.yml)
 
@@ -102,6 +104,18 @@ gitops:
 
 gitops-check:
 	@python3 tools/gitops.py check --site $(SITE_DIR)
+
+# The kargo CLI keeps one login, in ~/.config/kargo; tools/bin/kargo gives this cluster's its own under .kargo/ and opens
+# the port-forward to kargo-api. The admin password is terraform's output, read here and never printed or stored.
+.PHONY: kargo-login kargo-stop
+kargo-login:
+	@pw=$$(terraform -chdir=terraform output -raw kargo_admin_password) && [ -n "$$pw" ] || { echo "no kargo_admin_password in terraform's output: make tf-init" >&2; exit 1; }; \
+	  KARGO_CONTEXT=$(CONTEXT) tools/bin/kargo login "http://127.0.0.1:$${KARGO_PORT:-18089}" --admin --password "$$pw" >/dev/null && \
+	  echo "kargo is logged in to $(CONTEXT)'s Kargo: tools/bin/kargo, or kargo in this folder with direnv (.envrc)"
+
+kargo-stop:
+	@if [ -f .kargo/port-forward.pid ]; then p=$$(cat .kargo/port-forward.pid); pkill -P $$p 2>/dev/null || true; \
+	  kill $$p 2>/dev/null || true; rm -f .kargo/port-forward.pid; echo "kargo port-forward stopped"; fi
 
 .PHONY: site-env
 site-env: build/site.sed

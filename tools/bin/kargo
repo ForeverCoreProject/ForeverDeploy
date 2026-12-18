@@ -1,0 +1,38 @@
+#!/bin/sh
+# kargo for this repo's cluster. The CLI keeps one config (~/.config/kargo/config) for one Kargo, so this gives it a config of
+# its own under .kargo/ (git-ignored) by pointing XDG_CONFIG_HOME there for kargo alone, and opens the way to kargo-api, which
+# has no public address: a kubectl port-forward on 127.0.0.1:$KARGO_PORT, kept up by a loop, as make local-login-db does for
+# the login database. `make kargo-login` logs in; `make kargo-stop` closes the port-forward. With direnv (.envrc) a plain
+# `kargo` in this folder is this script.
+set -eu
+
+repo=$(cd "$(dirname "$0")/../.." && pwd)
+here=$(cd "$(dirname "$0")" && pwd)
+state="$repo/.kargo"
+port="${KARGO_PORT:-18089}"
+context="${KARGO_CONTEXT:-forever}"
+
+# the real kargo: the first one on PATH that is not this script
+real=
+IFS=:
+for d in $PATH; do
+  [ -n "$d" ] && [ "$(cd "$d" 2>/dev/null && pwd)" != "$here" ] && [ -x "$d/kargo" ] && { real="$d/kargo"; break; }
+done
+unset IFS
+[ -n "$real" ] || { echo "kargo is not installed (brew install kargo)" >&2; exit 1; }
+
+mkdir -p "$state"
+pid="$state/port-forward.pid"
+if ! { [ -f "$pid" ] && kill -0 "$(cat "$pid")" 2>/dev/null; }; then
+  nohup sh -c "while :; do kubectl --context '$context' -n kargo port-forward --address 127.0.0.1 svc/kargo-api '$port:80'; sleep 2; done" \
+    > "$state/port-forward.log" 2>&1 &
+  echo $! > "$pid"
+fi
+i=0
+until nc -z 127.0.0.1 "$port" 2>/dev/null; do
+  i=$((i + 1))
+  [ "$i" -le 30 ] || { echo "kargo-api did not open on 127.0.0.1:$port: $state/port-forward.log" >&2; exit 1; }
+  sleep 1
+done
+
+XDG_CONFIG_HOME="$state" exec "$real" "$@"
