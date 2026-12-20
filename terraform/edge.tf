@@ -83,6 +83,14 @@ resource "aws_cloudfront_distribution" "web" {
       origin_protocol_policy = "http-only"
       origin_ssl_protocols   = ["TLSv1.2"]
     }
+    # the website's ALB is also public, so it believes x-forever-viewer only beside this secret (ForeverLauncher #54)
+    dynamic "custom_header" {
+      for_each = var.web_origin_secret == "" ? [] : [var.web_origin_secret]
+      content {
+        name  = "x-forever-origin"
+        value = custom_header.value
+      }
+    }
   }
 
   default_cache_behavior {
@@ -93,6 +101,12 @@ resource "aws_cloudfront_distribution" "web" {
     compress                 = true
     cache_policy_id          = local.caching_disabled
     origin_request_policy_id = aws_cloudfront_origin_request_policy.web[0].id
+
+    # the visitor's address as a viewer header, which the policy forwards (it leaves out CloudFront's own headers)
+    function_association {
+      event_type   = "viewer-request"
+      function_arn = aws_cloudfront_function.web_viewer[0].arn
+    }
   }
 
   restrictions {
@@ -104,6 +118,16 @@ resource "aws_cloudfront_distribution" "web" {
   viewer_certificate {
     cloudfront_default_certificate = true
   }
+}
+
+resource "aws_cloudfront_function" "web_viewer" {
+  count = var.enable_https_edge ? 1 : 0
+
+  name    = "${local.name}-web-viewer"
+  runtime = "cloudfront-js-2.0"
+  comment = "Names the website's visitor in x-forever-viewer, for the sign-up limit"
+  publish = true
+  code    = file("${path.module}/web-viewer.js")
 }
 
 resource "aws_cloudfront_origin_request_policy" "web" {

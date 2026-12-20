@@ -11,7 +11,7 @@ labels:
     includeTemplates: true
 resources:
   # the website's manifests, pinned: move this ref together with WEB_TAG in versions.env
-  - https://github.com/blairham/ForeverLauncher//k8s?ref=v1.14.0
+  - https://github.com/blairham/ForeverLauncher//k8s?ref=v1.14.1
 images:
   - name: forever-web
     newName: SITE_REGISTRY/forever-web
@@ -82,6 +82,12 @@ patches:
                 env:
                   - { name: SOAP_URL, value: "http://world-normal.wow-forever-live:7878/" }
                   - { name: WORLD_HOST, value: game.wow-forever-live }
+                  # sign-ups counted per visitor behind CloudFront (ForeverLauncher #54): x-forever-viewer, from terraform/edge.tf's
+                  # web-viewer function, believed only beside the x-forever-origin secret. Required here (make web-origin-secret),
+                  # so a website without it does not start rather than believe a header anyone reaching the ALB can write.
+                  - { name: CLIENT_IP_HEADER, value: x-forever-viewer }
+                  - name: CLIENT_IP_SECRET
+                    valueFrom: { secretKeyRef: { name: forever-web-secrets, key: CLIENT_IP_SECRET, optional: false } }
   - target: { kind: Deployment, name: web }
     patch: |-
       - op: add

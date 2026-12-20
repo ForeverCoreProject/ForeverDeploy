@@ -221,3 +221,10 @@ variable "admin_allowed_cidrs" {
     error_message = "admin_allowed_cidrs takes IPv4 networks such as 203.0.113.7/32."
   }
 }
+
+variable "web_origin_secret" {
+  description = "Secret CloudFront sends to the website as x-forever-origin (edge.tf), so the website believes x-forever-viewer only from CloudFront: secrets.env's WEB_ORIGIN_SECRET, also CLIENT_IP_SECRET in forever-web-secrets (make web-origin-secret). Empty: no header, and the website counts sign-ups by X-Forwarded-For."
+  type        = string
+  default     = ""
+  sensitive   = true
+}

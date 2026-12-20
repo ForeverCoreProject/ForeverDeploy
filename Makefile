@@ -9,6 +9,7 @@
 #   make realm-pull      copy settings edited in the cluster (admin API, Bots tab, news) back into the repo
 #   SERVER_TAG=<tag>     with CONTEXT=kind-forever: try a server build (every world server and bnetserver at <tag>)
 #   make secrets-copy    the realms' Secret (forever-secrets) from the namespace wow-forever-login into each realm namespace
+#   make web-origin-secret  secrets.env's WEB_ORIGIN_SECRET into forever-web-secrets (CLIENT_IP_SECRET), as CloudFront sends it
 #   make web-diff        the website only
 #   make web-apply
 #   make login-diff      the central login's shared parts (k8s/login: the way in for realms outside the cluster)
@@ -228,6 +229,16 @@ secrets-copy:
 	  $(KUBECTL) get secret forever-secrets -o json | jq '{apiVersion, kind, type, data, metadata: {name: .metadata.name}}' | \
 	    $(RKUBECTL) -n $$g apply -f - >/dev/null && echo "forever-secrets in $$g"; done
 
+# The website's sign-up limit believes CloudFront's x-forever-viewer only beside this secret, which terraform gives CloudFront
+# (edge.tf, TF_VAR_web_origin_secret): the same WEB_ORIGIN_SECRET from secrets.env (`openssl rand -hex 32`) in both.
+# k8s/web requires it, so a website without it does not start rather than believe a header anyone can write.
+web-origin-secret:
+	@set -a; . $(SECRETS); set +a; \
+	  [ -n "$${WEB_ORIGIN_SECRET:-}" ] || { echo "no WEB_ORIGIN_SECRET in $(SECRETS)" >&2; exit 1; }; \
+	  printf '{"stringData":{"CLIENT_IP_SECRET":"%s"}}' "$$WEB_ORIGIN_SECRET" | \
+	    $(KUBECTL) patch secret forever-web-secrets --patch-file /dev/stdin >/dev/null && \
+	  echo "CLIENT_IP_SECRET in forever-web-secrets"
+
 realm-pull:
 	@$(RKUBECTL) -n $(REALM_GROUP) get cm overrides-$(REALM_RULESET) -o json | jq -j '.data["worldserver.conf"]' > realms/$(REALM)/overrides/worldserver.conf
 	@m=$$($(RKUBECTL) -n $(REALM_GROUP) get cm forever-env-$(REALM_RULESET) -o json | jq -r '.data.BOT_BRIDGE_MODEL'); \
@@ -317,7 +328,7 @@ versions:
 tf-init:
 	terraform -chdir=terraform init -reconfigure -backend-config=$(SITE_DIR)/backend.hcl
 # The RDS master password comes from secrets.env (RDS_ADMIN_PASSWORD); without it a plan would clear it
-TF := set -a; . $(SECRETS); set +a; TF_VAR_db_master_password="$$RDS_ADMIN_PASSWORD" TF_CLI_ARGS_plan="-var-file=$(SITE_DIR)/terraform.tfvars" TF_CLI_ARGS_apply="-var-file=$(SITE_DIR)/terraform.tfvars" terraform -chdir=terraform
+TF := set -a; . $(SECRETS); set +a; TF_VAR_db_master_password="$$RDS_ADMIN_PASSWORD" TF_VAR_web_origin_secret="$${WEB_ORIGIN_SECRET:-}" TF_CLI_ARGS_plan="-var-file=$(SITE_DIR)/terraform.tfvars" TF_CLI_ARGS_apply="-var-file=$(SITE_DIR)/terraform.tfvars" terraform -chdir=terraform
 tf-plan:
 	@$(TF) plan
 tf-apply:
@@ -497,6 +508,7 @@ local-web: build/site.sed
 	    '.data += $$local | .metadata.name = "forever-env" | del(.metadata.namespace)' | $(LOCAL_KUBECTL) apply -f - >/dev/null
 	@set -a; . $(SECRETS); set +a; \
 	  $(LOCAL_KUBECTL) create secret generic forever-web-secrets --from-literal=SOAP_PASSWORD="$$SOAP_PASSWORD" \
+	    --from-literal=CLIENT_IP_SECRET="$${WEB_ORIGIN_SECRET:-local}" \
 	    --dry-run=client -o yaml | $(LOCAL_KUBECTL) apply -f - >/dev/null
 	@$(LOCAL_WEB_RENDER) | yq 'del(.metadata.namespace)' $(LOCAL_WEB_YQ) | \
 	  yq '(select(.kind == "Deployment") | .spec.template.spec.containers[0].env[] | select(.name == "SERVER_NAME") | .value) = "$(LOCAL_WEB_NAME)"' | \
