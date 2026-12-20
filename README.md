@@ -66,7 +66,14 @@ git add -A && git commit -m "site settings" && git push
 ```
 
 The Makefile takes it with `SITE_DIR`, and the passwords from where they were: `make diff SITE_DIR=~/<path>/<Name>Site
-SECRETS=~/.config/forever/eks/secrets.env`. A password committed by mistake is a password to change; deleting the file does
+SECRETS=~/.config/forever/eks/secrets.env`. To make that the default for every checkout and worktree, put it in
+`~/.config/forever/forever.mk`, which the Makefile reads first, and move the copies left in `~/.config/forever/eks`
+aside, so nothing falls back to them (a stale `terraform.tfvars` there plans to destroy what later changes added):
+
+```make
+SITE_DIR := $(HOME)/<path>/<Name>Site
+SECRETS  := $(HOME)/.config/forever/eks/secrets.env
+``` A password committed by mistake is a password to change; deleting the file does
 not take it out of the history.
 
 ## Deploying with Argo CD and Kargo
