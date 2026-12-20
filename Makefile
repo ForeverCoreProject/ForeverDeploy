@@ -58,6 +58,9 @@ REALM        ?= $(if $(filter kind-forever,$(CONTEXT)),wow-forever-ltr/normal,wo
 FLAVOR       := $(shell sed -n 's/^FLAVOR=//p' realms/$(REALM)/realm.env 2>/dev/null)
 # Your site: the account-specific values (site.env), the passwords (secrets.env) and terraform's backend and
 # variables (backend.hcl, terraform.tfvars), all outside git. Templates: *.example in this repo (README, "Your site").
+# ~/.config/forever/forever.mk, if there, says where they are for every checkout and worktree (a site repo:
+# SITE_DIR := <its checkout>, SECRETS := ~/.config/forever/eks/secrets.env); SITE_DIR=… on the command line still wins.
+-include $(HOME)/.config/forever/forever.mk
 SITE_DIR     ?= $(HOME)/.config/forever/eks
 SITE         := $(SITE_DIR)/site.env
 SECRETS      ?= $(SITE_DIR)/secrets.env
