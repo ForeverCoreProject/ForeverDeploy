@@ -457,6 +457,16 @@ LOCAL_LOGIN_PORT ?= 18081
 LOCAL_ENV_JSON  = grep -E '^[A-Z_]+=' local/local.env | jq -R 'capture("^(?<k>[A-Z_]+)=(?<v>.*)$$") | {(.k): .v}' | jq -s add
 # the project's first realm: the login's and the website's settings
 LOCAL_FIRST     = $(firstword $(KC_REALMS))
+# its world server as the compose file names it (wow-forever-ltr/normal: world-ltr-normal) and its overrides config
+LOCAL_FIRST_KEY = $(patsubst wow-forever-%,%,$(firstword $(subst /, ,$(LOCAL_FIRST))))-$(notdir $(LOCAL_FIRST))
+LOCAL_WORLD     = world-$(LOCAL_FIRST_KEY)
+# k8s/web names live's realm (world-normal in wow-forever-live); on this machine the website manages the project's
+# first realm, in the project's namespace: sign-up over SOAP (7878, exposed by compose/templates.yml), the realm status,
+# the launcher's Server tab
+LOCAL_WEB_ENV   = SOAP_URL=http://$(LOCAL_WORLD):7878/ WORLD_HOST=$(LOCAL_WORLD) REALM_NAMESPACE=$(KC_NS) \
+                  WORLD_WORKLOAD=$(LOCAL_WORLD) REALM_ENV_CONFIGMAP=forever-env \
+                  REALM_OVERRIDES_CONFIGMAP=config-$(KC_NAME)-overrides-$(LOCAL_FIRST_KEY)
+LOCAL_WEB_YQ    = $(foreach e,$(LOCAL_WEB_ENV),| yq '(select(.kind == "Deployment") | .spec.template.spec.containers[0].env[] | select(.name == "$(firstword $(subst =, ,$(e)))") | .value) = "$(patsubst $(firstword $(subst =, ,$(e)))=%,%,$(e))"')
 
 # Rebuilt every time: LOCAL_WEB_PORT is a make variable, which no file's date records
 .PHONY: build/kind-eks.yml
@@ -477,14 +487,18 @@ local-delete: build/kind-eks.yml
 # The website of the project's login, as on EKS (k8s/web: ForeverLauncher's manifests at WEB_TAG), its ALB Ingress
 # included: kind-eks's ALB stand-in serves it on 127.0.0.1:$(LOCAL_WEB_PORT) (local/kind-eks.yml). Its forever-env is
 # the project's first realm's (k8s/realms/<realm> renders it from flavor.env and realm.env) with local/local.env's
-# values over it; its SOAP password comes from secrets.env.
+# values over it, named forever-env as the website reads it (the LTR's realms carry a -<ruleset> suffix); its SOAP
+# password comes from secrets.env.
 local-web: build/site.sed
-	@$(RENDER) k8s/realms/$(LOCAL_FIRST) | yq -o=json 'select(.kind == "ConfigMap" and .metadata.name == "forever-env")' | \
-	  jq --argjson local "$$($(LOCAL_ENV_JSON))" '.data += $$local | del(.metadata.namespace)' | $(LOCAL_KUBECTL) apply -f - >/dev/null
+	@cm=$$($(RENDER) k8s/realms/$(LOCAL_FIRST) | \
+	  yq -o=json 'select(.kind == "ConfigMap" and (.metadata.name == "forever-env" or .metadata.name == "forever-env-*"))'); \
+	  [ -n "$$cm" ] || { echo "no forever-env ConfigMap in k8s/realms/$(LOCAL_FIRST)" >&2; exit 1; }; \
+	  echo "$$cm" | jq --argjson local "$$($(LOCAL_ENV_JSON))" \
+	    '.data += $$local | .metadata.name = "forever-env" | del(.metadata.namespace)' | $(LOCAL_KUBECTL) apply -f - >/dev/null
 	@set -a; . $(SECRETS); set +a; \
 	  $(LOCAL_KUBECTL) create secret generic forever-web-secrets --from-literal=SOAP_PASSWORD="$$SOAP_PASSWORD" \
 	    --dry-run=client -o yaml | $(LOCAL_KUBECTL) apply -f - >/dev/null
-	@$(LOCAL_WEB_RENDER) | yq 'del(.metadata.namespace)' | \
+	@$(LOCAL_WEB_RENDER) | yq 'del(.metadata.namespace)' $(LOCAL_WEB_YQ) | \
 	  yq '(select(.kind == "Deployment") | .spec.template.spec.containers[0].env[] | select(.name == "SERVER_NAME") | .value) = "$(LOCAL_WEB_NAME)"' | \
 	  $(LOCAL_KUBECTL) apply -f - >/dev/null
 	@$(LOCAL_KUBECTL) rollout status deploy/web --timeout=300s

@@ -40,7 +40,7 @@ services:
         condition: service_completed_successfully
     environment:
       <<: *trinity-env
-      SOAP_ENABLED: "1"   # for the website (account creation); port 7878 is never published
+      SOAP_ENABLED: "1"   # for the website (account creation); port 7878 is never published, only exposed (below)
       PACKET_LOG: "0"
       # bot-chat in this project, not the bots namespace the realm.env names (local/local.env: llama-gpu)
       BOT_BRIDGE_URL: ${BOT_BRIDGE_URL:-http://bot-chat:11434/v1}
@@ -51,6 +51,8 @@ services:
       interval: 10s
       timeout: 5s
       retries: 180
+    # SOAP on the service inside the cluster, for the project's website (make local-web); not on this machine
+    expose: ["7878"]
     # interactive console: kind-compose attach <service>
     stdin_open: true
     tty: true
