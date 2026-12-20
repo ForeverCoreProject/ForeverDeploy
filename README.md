@@ -202,8 +202,11 @@ always puts this repo's state back, so settings edited live (the website's admin
 `forever-env`; the launcher's Bots tab sets `BOT_BRIDGE_MODEL`) must be pulled in with `make realm-pull` first.
 
 Secrets stay in `secrets.env` in your site folder (`MYSQL_ROOT_PASSWORD`, `DB_PASSWORD`, `SOAP_PASSWORD`,
-`RDS_ADMIN_PASSWORD`); the Makefile reads it for terraform and compose. In the cluster they are the
-`forever-secrets`, `forever-web-secrets`, `rds-admin` and `forever-certs` Secrets, created by hand.
+`RDS_ADMIN_PASSWORD`, `WEB_ORIGIN_SECRET`); the Makefile reads it for terraform and compose. In the cluster they are the
+`forever-secrets`, `forever-web-secrets`, `rds-admin` and `forever-certs` Secrets, created by hand, except
+`forever-web-secrets`' `CLIENT_IP_SECRET`: `make web-origin-secret` copies `WEB_ORIGIN_SECRET` (`openssl rand -hex 32`)
+there, and `make tf-apply` gives CloudFront the same value, so the website counts sign-ups per visitor (ForeverLauncher
+#54). The website does not start without it.
 
 ## Forever Control
 
