@@ -534,17 +534,27 @@ kind-eks-version:
 	@$(KIND_EKS) trust -h >/dev/null 2>&1 || \
 	  { echo "$(KIND_EKS) has no ALB stand-in; local/kind-eks.yml needs 0.2.0 or later: brew upgrade kind-eks" >&2; exit 1; }
 
-# The ECR images the project runs, pulled into docker if missing (needs AWS_PROFILE), then pushed into kind-eks's ECR
-# stand-in under the same names, from which every node pulls them as it would from ECR.
+# The images the project runs, put into kind-eks's ECR stand-in under their ECR names, from which every node pulls
+# them as it would from ECR. One in ECR is copied registry to registry (needs AWS_PROFILE), not pulled into docker
+# and `kind-eks push`ed: that push runs `docker save --platform`, which docker's containerd image store refuses for an
+# image whose layers a pull found already on disk (#60), and it costs a multi-GB pull. One only in docker (a branch's
+# build, LOCAL_SERVER_TAG / LOCAL_WEB_TAG) is `kind-eks push`ed from there. The stand-in listens on 127.0.0.1 at the
+# ecr: section's port (kind-eks's default 5001); an image already there is not copied again.
 local-images: kind-eks-version kc-render build/kind-eks.yml
 	@imgs=$$( { $(KC_DOCKER) config --images; $(LOCAL_WEB_IMAGE); } | grep '^$(SITE_REGISTRY)/' | sort -u); \
 	[ -n "$$imgs" ] || { echo "no $(SITE_REGISTRY) images in the compose files" >&2; exit 1; }; \
-	missing=$$(for i in $$imgs; do docker image inspect $$i >/dev/null 2>&1 || echo $$i; done); \
-	if [ -n "$$missing" ]; then \
-	  aws ecr get-login-password | docker login --username AWS --password-stdin $(SITE_REGISTRY); \
-	  for i in $$missing; do docker pull $$i; done; \
-	fi; \
-	$(KE) push $$imgs
+	port=$$(yq '.ecr.port // 5001' build/kind-eks.yml); \
+	aws ecr get-login-password | docker login --username AWS --password-stdin $(SITE_REGISTRY) >/dev/null || exit 1; \
+	local=; \
+	for i in $$imgs; do \
+	  dst=127.0.0.1:$$port/$${i#$(SITE_REGISTRY)/}; \
+	  if docker buildx imagetools inspect $$dst >/dev/null 2>&1; then echo "$$dst: already there"; \
+	  elif docker buildx imagetools inspect $$i >/dev/null 2>&1; then \
+	    echo "$$i -> $$dst"; docker buildx imagetools create --prefer-index=false --tag $$dst $$i >/dev/null || exit 1; \
+	  elif docker image inspect $$i >/dev/null 2>&1; then local="$$local $$i"; \
+	  else echo "$$i is neither in ECR nor in docker" >&2; exit 1; fi; \
+	done; \
+	[ -z "$$local" ] || $(KE) push $$local
 
 # The objects the compose files take as given: the project's namespace, the game-data-sync service account (Pod
 # Identity, local/kind-eks.yml), the login's certificates copied from the remote cluster's forever-certs Secret

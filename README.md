@@ -504,9 +504,9 @@ kind-eks pulls its own image (`ghcr.io/blairham/kind-eks`, at the installed vers
 adds the `kind-forever` context to your kubeconfig without changing your current one. To run a kind-eks checkout
 instead, pass `KIND_EKS=<path to its build/kind-eks>` and build its image there first (`make image`).
 
-The images reach the cluster as they do on EKS: `local-up` pulls them from ECR into docker and `kind-eks push`es
-them into the cluster's ECR stand-in, from which every node pulls them by their ECR names; an image that was never
-pushed fails to pull. A cluster created by kind-eks before 0.1.0 cannot use the stand-in (`create` says so):
+The images reach the cluster as they do on EKS: `local-up` copies them from ECR, registry to registry, into the
+cluster's ECR stand-in (an image only in docker, a branch's build, is `kind-eks push`ed from there instead), and every
+node pulls them from it by their ECR names; an image that was never pushed fails to pull. A cluster created by kind-eks before 0.1.0 cannot use the stand-in (`create` says so):
 `make local-delete`, then `make local-up`.
 
 ## Infrastructure
