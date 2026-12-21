@@ -11,7 +11,7 @@ accounts and characters outside the cluster with point-in-time restore.
 | `ecr.tf` | ECR repositories `forever-trinitycore`, `forever-bot-bridge`, `forever-web`: scan on push, keep the last 15 tagged images, untagged ones 7 days |
 | `data.tf` | Private S3 bucket for the game data (public access blocked, SSE-S3, TLS only) and the read-only role that only the `forever/game-data-sync` service account gets (Pod Identity) |
 | `dns.tf` | Two Elastic IPs for the game NLB; with `domain` + `hosted_zone_id`: `game.<domain>` → the EIPs, an ACM certificate for `<domain>` and `www.<domain>`, and (with `website_alb_ready`) `<domain>`/`www` → the website's ALB |
-| `github.tf` | The GitHub Actions OIDC provider and a role that can only push to the three ECR repositories, from a branch of the repositories in `github_repositories` (variables.tf: blairham/ForeverCore, and ForeverCore, ForeverLauncher and BotBridge in ForeverCoreProject; blairham/ForeverLauncher's entry covers it from before the move) |
+| `github.tf` | The GitHub Actions OIDC provider and a role that can only push to the three ECR repositories, from a branch of the repositories in `github_repositories`. The site lists them (its `terraform.tfvars`, with each one's `github_oidc_subjects` prefix); with none listed, neither is created |
 | `backup.tf` | Data Lifecycle Manager: a daily snapshot of the in-cluster MySQL volume, 7 kept |
 | `rds.tf` | With `enable_rds`: MySQL 8.4 on RDS in the private subnets, reachable on 3306 from the nodes only; gp3 with storage autoscaling, automated backups (`db_backup_retention_days`, point-in-time restore), deletion protection and a final snapshot. The master password comes only from `TF_VAR_db_master_password` |
 | `downloads.tf` | With `enable_launcher_downloads`: a private S3 bucket for the launcher builds, served over HTTPS by CloudFront (origin access control) at `https://<launcher_downloads_domain>/launchers/<file>`, no public bucket or domain needed |
@@ -46,6 +46,12 @@ Check the target account read-only first:
   account-level block is already on (`aws s3control get-public-access-block`), set
   `manage_bucket_public_access_block = false`.
 - **Trust:** the GitHub role lets Actions in `github_repositories` push to this stack's three ECR repositories only.
+  Nothing is trusted by default: a site that builds its own images lists the repositories in its `terraform.tfvars`:
+
+  ```hcl
+  github_repositories  = ["you/ForeverCore"]
+  github_oidc_subjects = { "you/ForeverCore" = "repo:you@<owner id>/ForeverCore@<repo id>" } # gh api repos/you/ForeverCore/actions/oidc/customization/sub
+  ```
 
 ## Bring-up
 
@@ -63,7 +69,7 @@ Then, in order (details in `../k8s/README.md`, "AWS EKS"):
 2. create the namespace, `forever-secrets` (passwords), `forever-certs` (server cert/key + CA cert) and the
    `mysql-init` / `overrides` ConfigMaps;
 3. set the GitHub repository variables `AWS_ECR_PUSH_ROLE_ARN` = `github_actions_role_arn` and `AWS_ACCOUNT_ID` =
-   `aws_account_id` in both repositories; ForeverCore's Images workflow pushes the server images with each release,
+   `aws_account_id` in each repository of `github_repositories`; ForeverCore's Images workflow pushes the server images with each release,
    and ForeverLauncher's Website image workflow pushes `forever-web:<short SHA>` for every commit on its `main`;
 4. `terraform output -raw eks_params_env > ../k8s/overlays/eks/params.env`, set the image registry and tag in the
    overlay, `kubectl --context forever apply -k ../k8s/overlays/eks`;

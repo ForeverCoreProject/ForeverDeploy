@@ -43,8 +43,8 @@ output "website_certificate_arn" {
 }
 
 output "github_actions_role_arn" {
-  description = "Repository variable AWS_ECR_PUSH_ROLE_ARN in both GitHub repositories."
-  value       = aws_iam_role.github_ecr_push.arn
+  description = "Repository variable AWS_ECR_PUSH_ROLE_ARN in each repository of github_repositories (empty with none listed)."
+  value       = local.github_push ? aws_iam_role.github_ecr_push[0].arn : ""
 }
 
 output "data_sync_role_arn" {
