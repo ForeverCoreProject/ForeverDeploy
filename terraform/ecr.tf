@@ -5,8 +5,12 @@
 locals {
   ecr_repositories = toset(concat(
     ["forever-trinitycore", "forever-bot-bridge", "forever-web"],
-    # the cata-classic flavor (flavors/cata-classic): a stub until its image is built
+    # the upstream TrinityCore flavors (flavors/<flavor>/), each built by ForeverCore's "Upstream images" workflow into
+    # its own repository: off until the flavor is wanted (README, "Flavors")
     var.enable_cata_classic ? ["trinitycore-cata-classic"] : [],
+    var.enable_retail ? ["trinitycore-retail"] : [],
+    var.enable_wotlk_classic ? ["trinitycore-wotlk-classic"] : [],
+    var.enable_wotlk_335 ? ["trinitycore-wotlk-335"] : [],
   ))
 }
 

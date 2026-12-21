@@ -50,6 +50,9 @@ func setUp(t *testing.T) *fixture {
 		"REALM_ID=80\nREALM_NAME=PTR\nREALM_TYPE=pve\nREALM_GROUP=2\nWORLD_PORT=8095\nCHARACTERS_DB=characters_ptr\nWORLD_DB=world_ptr\nAUTH_UPDATES=0\n",
 	)
 	f.write("versions.env", "MYSQL_TAG=8.4\n")
+	f.write("flavors/forever/deploy.env",
+		"LOGIN=central\nLOGIN_SERVER=bnetserver\nLOGIN_PORT=1119\nLOGIN_REST_PORT=8081\nDATA_PREFIX=data\nBOTS=1\n")
+	f.write("flavors/forever/versions.env", "SERVER_IMAGE=forever-trinitycore\n")
 	f.write(".gitignore", "build/\n")
 	f.git(f.root, "init", "-q")
 	f.git(f.root, "add", "-A")
@@ -479,4 +482,38 @@ func TestRetireKeepsTheDatabasesAndStopsFirst(t *testing.T) {
 	}
 	data.Set("REALM_ID", "70")
 	f.refused(f.tool.Retire("wow-forever-ptr/pvp", Cluster{Context: "x"}), "a realm that stays")
+}
+
+// A flavor's realm gets its flavor's own databases (flavor.env) besides its characters; a forever realm only its own.
+func TestDatabasesIncludeTheFlavorsOwn(t *testing.T) {
+	f := setUp(t)
+	f.write(
+		"flavors/retail/flavor.env",
+		"CLIENT_BUILD=1\nAUTH_DB=auth_retail\nWORLD_DB=world_retail\nHOTFIXES_DB=hotfixes_retail\n",
+	)
+	f.realm("wow-retail", "FLAVOR=retail\nREALM_ID=1\nREALM_NAME=Retail\nREALM_TYPE=pve\nWORLD_PORT=8105\n"+
+		"DB_USER=trinity\nCHARACTERS_DB=characters_retail\n")
+	var sent []string
+	f.tool.Kubectl = func(_, stdin string, _ ...string) (string, error) {
+		sent = append(sent, stdin)
+		return "", nil
+	}
+	if err := f.tool.Databases("wow-retail/normal", Cluster{DryRun: true}); err != nil {
+		t.Fatal(err)
+	}
+	all := strings.Join(sent, "\n")
+	for _, db := range []string{"auth_retail", "world_retail", "hotfixes_retail", "characters_retail"} {
+		if !strings.Contains(all, "CREATE DATABASE IF NOT EXISTS "+db+" ") {
+			t.Errorf("no %s in %s", db, all)
+		}
+	}
+	sent = nil
+	f.realm("wow-forever-live", "REALM_ID=70\nREALM_NAME=Forever\nREALM_TYPE=pve\nWORLD_PORT=8085\nDB_USER=trinity\n"+
+		"CHARACTERS_DB=characters\n")
+	if err := f.tool.Databases("wow-forever-live/normal", Cluster{DryRun: true}); err != nil {
+		t.Fatal(err)
+	}
+	if all := strings.Join(sent, "\n"); strings.Contains(all, "auth") || !strings.Contains(all, "characters") {
+		t.Errorf("a forever realm's databases: %s", all)
+	}
 }

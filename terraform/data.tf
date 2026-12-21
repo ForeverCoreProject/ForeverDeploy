@@ -67,8 +67,8 @@ resource "aws_s3_bucket_policy" "data" {
   depends_on = [aws_s3_bucket_public_access_block.data]
 }
 
-# Read-only on data/ for the service account game-data-sync of each realm namespace (k8s/overlays/eks/game-data.yaml). The game
-# server pods themselves get no AWS credentials.
+# Read-only on data/ for the service account game-data-sync of each realm namespace, and on its own prefix for each
+# upstream flavor's realm group (flavor_data_groups). The game server pods themselves get no AWS credentials.
 module "data_sync_pod_identity" {
   source  = "terraform-aws-modules/eks-pod-identity/aws"
   version = "2.12.0"
@@ -84,19 +84,19 @@ module "data_sync_pod_identity" {
       condition = [{
         test     = "StringLike"
         variable = "s3:prefix"
-        values   = ["data", "data/*"]
+        values   = concat(["data", "data/*"], flatten([for p in local.flavor_data_prefixes : [p, "${p}/*"]]))
       }]
     },
     {
       sid       = "ReadData"
       actions   = ["s3:GetObject"]
-      resources = ["${aws_s3_bucket.data.arn}/data/*"]
+      resources = concat(["${aws_s3_bucket.data.arn}/data/*"], [for p in local.flavor_data_prefixes : "${aws_s3_bucket.data.arn}/${p}/*"])
     },
   ]
 
   # forever: the first realm, until it moves to the live group (make realm-move); then each realm group's namespace.
   # The keys keep their first names: a renamed key would replace the association.
-  associations = {
+  associations = merge({
     game_data_sync = {
       cluster_name    = module.eks.cluster_name
       namespace       = "forever"
@@ -112,5 +112,17 @@ module "data_sync_pod_identity" {
       namespace       = var.ptr_group
       service_account = "game-data-sync"
     }
-  }
+    }, {
+    # an upstream flavor's realm groups (flavor_data_groups), each reading its flavor's own prefix
+    for g, _ in var.flavor_data_groups : "game_data_sync_${replace(g, "-", "_")}" => {
+      cluster_name    = module.eks.cluster_name
+      namespace       = g
+      service_account = "game-data-sync"
+    }
+  })
+}
+
+# The data prefixes of the upstream flavors' realm groups (variables.tf, flavor_data_groups), once each
+locals {
+  flavor_data_prefixes = distinct(values(var.flavor_data_groups))
 }

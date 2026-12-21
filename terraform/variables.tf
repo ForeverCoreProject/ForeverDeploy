@@ -200,9 +200,38 @@ variable "tags" {
 }
 
 variable "enable_cata_classic" {
-  description = "Create the ECR repository for the cata-classic flavor's image (flavors/cata-classic). Off while the flavor is a stub."
+  description = "Create the ECR repository for the cata-classic flavor's image (flavors/cata-classic). Off until the flavor is wanted."
   type        = bool
   default     = false
+}
+
+variable "enable_retail" {
+  description = "Create the ECR repository for the retail flavor's image (flavors/retail, TrinityCore master). Off until the flavor is wanted."
+  type        = bool
+  default     = false
+}
+
+variable "enable_wotlk_classic" {
+  description = "Create the ECR repository for the wotlk-classic flavor's image (flavors/wotlk-classic). Off until the flavor is wanted."
+  type        = bool
+  default     = false
+}
+
+variable "enable_wotlk_335" {
+  description = "Create the ECR repository for the wotlk-335 flavor's image (flavors/wotlk-335, TrinityCore 3.3.5). Off until the flavor is wanted."
+  type        = bool
+  default     = false
+}
+
+variable "flavor_data_groups" {
+  description = "The realm groups of upstream flavors that copy game data from the data bucket: namespace = the flavor's DATA_PREFIX (flavors/<flavor>/deploy.env), e.g. { \"wow-retail\" = \"data-retail\" }. Each gets read access to its prefix for its game-data-sync service account. Empty: only forever's groups and data/."
+  type        = map(string)
+  default     = {}
+
+  validation {
+    condition     = alltrue([for g, p in var.flavor_data_groups : can(regex("^[a-z][a-z0-9-]*$", g)) && can(regex("^[a-z0-9][a-z0-9._-]*$", p)) && p != "data"])
+    error_message = "flavor_data_groups maps a realm group's namespace to its flavor's own data prefix (not data, which is forever's)."
+  }
 }
 
 variable "enable_https_edge" {

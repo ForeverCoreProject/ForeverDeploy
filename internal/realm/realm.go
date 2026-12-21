@@ -854,8 +854,20 @@ func (t *Tool) Databases(realm string, c Cluster) error {
 	if !ok || len(settings) == 0 {
 		return refuse("There is no %s in the realm list.", realm)
 	}
+	// a flavor's own databases (AUTH_DB, WORLD_DB, HOTFIXES_DB in its flavor.env) under the realm's: the realm's
+	// settings are its flavor's and then its own, as in its forever-env ConfigMap
+	flavor := settings["FLAVOR"]
+	if flavor == "" {
+		flavor = realms.Central
+	}
+	merged := repo.Env(filepath.Join(t.Root, "flavors", flavor, "flavor.env"))
+	for k, v := range settings {
+		merged[k] = v
+	}
+	settings = merged
 	var sql []string
 	for _, d := range [][2]string{
+		{"AUTH_DB", collation},
 		{"CHARACTERS_DB", collation},
 		{"PLAYERBOT_DB", "utf8mb4_0900_ai_ci"},
 		{"WORLD_DB", collation},

@@ -1,0 +1,54 @@
+# A world server of an upstream TrinityCore flavor (flavors/<flavor>/deploy.env BOTS=0): the realm kustomizations of
+# such a flavor (build/bases/<group>/<ruleset>) take this component instead of ../versions. Upstream has no playerbots,
+# so no bot-bridge sidecar and no bridge volume; the flavor's own auth database (AUTH_DB, flavor.env) instead of auth;
+# and the pod is one of the group's public pods, beside the flavor's login server, for the group's game NLB.
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+patches:
+  - patch: |-
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata: { name: world }
+      spec:
+        template:
+          metadata:
+            labels: { forever.game/public: "true" }
+          spec:
+            containers:
+              - name: worldserver
+                # no bots: the plain server needs far less than ForeverCore with its bots
+                resources:
+                  requests: { cpu: 500m, memory: 3Gi }
+                  limits: { memory: 6Gi }
+                volumeMounts:
+                  - { mountPath: /opt/trinitycore/bridge, $patch: delete }
+              - { name: bot-bridge, $patch: delete }
+            volumes:
+              - { name: bridge, $patch: delete }
+  - patch: |-
+      apiVersion: v1
+      kind: PersistentVolumeClaim
+      metadata: { name: bot-bridge }
+      $patch: delete
+  # the flavor's own auth database (AUTH_DB in flavor.env)
+  - target: { kind: CronJob, name: realm-keep-online }
+    patch: |-
+      - op: replace
+        path: /spec/jobTemplate/spec/template/spec/containers/0/command/2
+        value: MYSQL_PWD="$DB_PASSWORD" mysql -h"$DB_HOST" -u"$DB_USER" -e "UPDATE \`$AUTH_DB\`.realmlist SET flag=0 WHERE id=$REALM_ID AND flag<>0;"
+replacements:
+  - source: { kind: ConfigMap, name: versions, fieldPath: data.WORLDSERVER_TAG }
+    targets:
+      - select: { kind: Deployment, name: world }
+        fieldPaths: ["spec.template.spec.containers.[name=worldserver].image"]
+        options: { delimiter: ":", index: 1 }
+  - source: { kind: ConfigMap, name: versions, fieldPath: data.WORLDSERVER_INIT_TAG }
+    targets:
+      - select: { kind: Deployment, name: world }
+        fieldPaths: ["spec.template.spec.initContainers.[name=wait-for-data].image"]
+        options: { delimiter: ":", index: 1 }
+  - source: { kind: ConfigMap, name: versions, fieldPath: data.MYSQL_TAG }
+    targets:
+      - select: { kind: CronJob, name: realm-keep-online }
+        fieldPaths: [spec.jobTemplate.spec.template.spec.containers.0.image]
+        options: { delimiter: ":", index: 1 }
