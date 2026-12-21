@@ -111,3 +111,12 @@ func TestTheLinkIsWhatItWas(t *testing.T) {
 		t.Errorf("got  %s\nwant %s", got, want)
 	}
 }
+
+// The website's pod runs the Go website, whose image has no shell and no Python: the question goes to its own
+// `forever-web authenticator`, on PATH, in the web container of deploy/web.
+func TestTheWebsitesPodIsAskedThroughForeverWeb(t *testing.T) {
+	got := strings.Join(remoteArgs("ctx", "ns"), " ")
+	if want := "--context ctx -n ns exec -i deploy/web -c web -- forever-web authenticator"; got != want {
+		t.Errorf("kubectl %s", got)
+	}
+}
