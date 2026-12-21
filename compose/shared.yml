@@ -9,7 +9,7 @@
 services:
   # Copies the extracted game data from the private bucket onto the game-data volume. The bucket's IAM role is bound
   # to the game-data-sync service account (EKS Pod Identity, terraform/data.tf; kind-aws's stand-in locally,
-  # local/kind-eks.yml podIdentity).
+  # local/kind-aws.yml podIdentity).
   game-data-sync:
     image: public.ecr.aws/aws-cli/aws-cli:${AWS_CLI_TAG}
     restart: "no"

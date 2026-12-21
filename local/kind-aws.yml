@@ -1,7 +1,7 @@
-# The forever EKS cluster as a local kind cluster, for kind-eks (blairham/kind-eks): the same node groups, storage
+# The forever EKS cluster as a local kind cluster, for kind-aws (blairham/kind-aws): the same node groups, storage
 # classes, load balancer class, RDS endpoint, data bucket and Pod Identity association as terraform/, so
 # compose/kind-compose.yml's local target runs the realm exactly as its eks target does. make local-up renders it
-# (your site.env values filled in) to build/kind-eks.yml and builds the cluster.
+# (your site.env values filled in) to build/kind-aws.yml and builds the cluster.
 name: forever
 region: us-east-1
 
@@ -21,7 +21,7 @@ loadBalancer:
   classes: [service.k8s.aws/nlb]
   address: 127.0.0.1
   # and its ALB class: k8s/web's Ingress, unchanged, with its port 80 listener on LOCAL_WEB_PORT here (the Makefile
-  # fills it in). Brings kind-eks's cert-manager along, for HTTPS listeners. Needs kind-eks 0.2.0 or later.
+  # fills it in). Brings kind-aws's cert-manager along, for HTTPS listeners. Needs kind-aws 0.2.0 or later.
   alb:
     ports: { "80": LOCAL_WEB_PORT }
 
@@ -41,9 +41,9 @@ rds:
 s3:
   buckets: [SITE_DATA_BUCKET]
 
-# terraform/ecr.tf: the registry the realm's images come from. Every node pulls SITE_REGISTRY's images from kind-eks's
+# terraform/ecr.tf: the registry the realm's images come from. Every node pulls SITE_REGISTRY's images from kind-aws's
 # own registry and from nothing else, so an image make local-images did not push fails to pull, as one missing from
-# ECR does. Needs kind-eks 0.1.0 or later.
+# ECR does. Needs kind-aws 0.1.0 or later.
 ecr:
   registries: [SITE_REGISTRY]
 
