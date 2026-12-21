@@ -29,27 +29,27 @@ import (
 // Step is a code's lifetime in seconds.
 const Step = 30
 
-// Remote runs in the website's pod, the one program there that can reach the login database with its settings: the
-// website's own (a Python app), so it is written in the website's language and run by its interpreter. It reads
-// {"email", "secret"} on stdin; with no secret it only checks.
-const Remote = `
-import json, sys
-from app import main
-ask = json.load(sys.stdin)
-with main.db() as conn, conn.cursor() as cur:
-    cur.execute("SELECT b.id, COALESCE(b.authenticator_secret, '') <> '', COALESCE(MAX(aa.SecurityLevel), 0) "
-                "FROM auth.battlenet_accounts b LEFT JOIN auth.account a ON a.battlenet_account = b.id "
-                "LEFT JOIN auth.account_access aa ON aa.AccountID = a.id AND aa.RealmID = -1 "
-                "WHERE b.email = %s GROUP BY b.id, b.authenticator_secret", (ask["email"],))
-    row = cur.fetchone()
-    answer = "missing" if not row else "has-one" if row[1] else "not-admin" if int(row[2]) < 3 else "ok"
-    if answer == "ok" and ask.get("secret"):
-        saved = cur.execute("UPDATE auth.battlenet_accounts SET authenticator_secret = %s "
-                            "WHERE id = %s AND (authenticator_secret IS NULL OR authenticator_secret = '')", (ask["secret"], row[0]))
-        conn.commit()
-        answer = "saved" if saved == 1 else "has-one"
-print("RESULT " + answer)
-`
+// remoteArgs is the kubectl command line that asks the website's pod in namespace on context: `forever-web
+// authenticator` (ForeverLauncher's web/internal/authenticator), the one program there that can reach the login
+// database with its settings, the website's own. It reads {"email", "secret"} on stdin (with no secret it only checks)
+// and prints one line, `RESULT missing|has-one|not-admin|ok|saved`; on an error it exits non-zero with the reason as
+// the last line on stderr.
+func remoteArgs(context, namespace string) []string {
+	return []string{
+		"--context",
+		context,
+		"-n",
+		namespace,
+		"exec",
+		"-i",
+		"deploy/web",
+		"-c",
+		"web",
+		"--",
+		"forever-web",
+		"authenticator",
+	}
+}
 
 // Refusals are what the website's pod answers for an account that cannot have one.
 var Refusals = map[string]string{
@@ -159,23 +159,7 @@ func (a Ask) json() string {
 // RemoteCall asks the website's pod in namespace on context.
 func RemoteCall(context, namespace string) func(Ask) (string, error) {
 	return func(a Ask) (string, error) {
-		cmd := exec.CommandContext(
-			stdctx.Background(),
-			"kubectl",
-			"--context",
-			context,
-			"-n",
-			namespace,
-			"exec",
-			"-i",
-			"deploy/web",
-			"-c",
-			"web",
-			"--",
-			"python",
-			"-c",
-			Remote,
-		)
+		cmd := exec.CommandContext(stdctx.Background(), "kubectl", remoteArgs(context, namespace)...)
 		cmd.Stdin = strings.NewReader(a.json())
 		var out, errOut bytes.Buffer
 		cmd.Stdout, cmd.Stderr = &out, &errOut
