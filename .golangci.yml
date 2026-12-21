@@ -199,7 +199,7 @@ formatters:
   settings:
     goimports:
       local-prefixes:
-        - github.com/blairham/ForeverDeploy
+        - github.com/TrinityForeverCore/ForeverDeploy
 
     gofumpt:
       extra:
@@ -211,7 +211,7 @@ formatters:
       sections:
         - standard
         - default
-        - prefix(github.com/blairham/ForeverDeploy)
+        - prefix(github.com/TrinityForeverCore/ForeverDeploy)
 
     golines:
       max-len: 120

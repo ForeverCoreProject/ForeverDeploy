@@ -1,8 +1,8 @@
 [
   {"repo": "TrinityForeverCore/ForeverGMPanel", "tag": "v0.3.0", "tags": ["GM Tools"], "featured": true},
-  {"repo": "blairham/Passport", "tag": "v0.0.1", "tags": ["Utility"], "featured": true},
-  {"repo": "blairham/ForeverBinds", "tag": "v0.0.0", "tags": ["Utility"], "featured": true},
-  {"repo": "blairham/Sellswords", "tag": "v0.0.0", "tags": ["Bots", "Map"], "featured": true},
+  {"repo": "TrinityForeverCore/Passport", "tag": "v0.0.1", "tags": ["Utility"], "featured": true},
+  {"repo": "TrinityForeverCore/ForeverBinds", "tag": "v0.0.0", "tags": ["Utility"], "featured": true},
+  {"repo": "TrinityForeverCore/Sellswords", "tag": "v0.0.0", "tags": ["Bots", "Map"], "featured": true},
   {"repo": "blairham/ForeverAddons", "asset": "ForeverBots-", "tag": "v0.0.0", "tags": ["Bots"], "featured": true},
   {"repo": "blairham/ForeverAddons", "asset": "ForeverBotsPanel-", "tag": "v0.0.0", "tags": ["Bots"]},
   {"repo": "blairham/ForeverAddons", "asset": "ForeverDots-", "tag": "v0.0.0", "tags": ["Combat"]},

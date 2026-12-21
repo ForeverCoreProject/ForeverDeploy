@@ -20,9 +20,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/blairham/ForeverDeploy/internal/realms"
-	"github.com/blairham/ForeverDeploy/internal/repo"
-	"github.com/blairham/ForeverDeploy/internal/value"
+	"github.com/TrinityForeverCore/ForeverDeploy/internal/realms"
+	"github.com/TrinityForeverCore/ForeverDeploy/internal/repo"
+	"github.com/TrinityForeverCore/ForeverDeploy/internal/value"
 )
 
 // Types are the rulesets a realm may have.

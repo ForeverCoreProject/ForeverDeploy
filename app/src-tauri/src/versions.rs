@@ -163,8 +163,15 @@ fn plain(notes: &str) -> String {
     lines.join("\n")
 }
 
+/// The GitHub owner of a source's releases: the launcher moved to the TrinityForeverCore organization, and the realms'
+/// server images still come from blairham/ForeverCore until TrinityForeverCore/ForeverCore builds them.
+fn owner(source: &str) -> &'static str {
+    if source == CORE { "blairham" } else { "TrinityForeverCore" }
+}
+
 async fn releases(source: &str) -> Result<Vec<Release>> {
-    parse_releases(&run::output("gh", &["api", &format!("repos/blairham/{source}/releases?per_page=50")], None).await?)
+    let path = format!("repos/{}/{source}/releases?per_page=50", owner(source));
+    parse_releases(&run::output("gh", &["api", &path], None).await?)
 }
 
 pub async fn versions(repo: &Path) -> Result<Versions> {

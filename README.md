@@ -3,7 +3,7 @@
 Where the Forever realms are defined and launched: every **flavor** (server codebase and client), every **realm**
 (PvE, PvP, RP, …), the **website**, the **launcher**
 release it hands out, the **addons** it lists, the **news** in the game and the launcher, and the AWS infrastructure
-under all of it. Nothing here builds an image: `blairham/ForeverCore` builds the server, `blairham/ForeverLauncher`
+under all of it. Nothing here builds an image: `blairham/ForeverCore` builds the server, `TrinityForeverCore/ForeverLauncher`
 the website and the launcher. This repo decides **which** build runs **where**, with **what** settings.
 
 Public. Nothing account-specific is in git: the AWS account and registry, the database host, the realm's address,
@@ -345,7 +345,7 @@ Nothing is built here: the launcher is released by ForeverLauncher's release-ple
 repository. This repo only says which release players get.
 
 - **Launcher:** set `LAUNCHER_TAG` in `versions.env` (e.g. `v1.7.0`) to a published release of
-  blairham/ForeverLauncher, then `make web-diff` (the `LAUNCHER_TAG` env changes) and `make web-apply`. The
+  TrinityForeverCore/ForeverLauncher, then `make web-diff` (the `LAUNCHER_TAG` env changes) and `make web-apply`. The
   website's downloads and self-update follow it at once. Check with `curl -sI <site>/download/macos`.
 - **An addon:** set its `"tag"` in `website/sources.json` to a published release of that repository (an entry with
   no `"tag"` follows the latest release), then `make web-diff` and `make web-apply`. A tag GitHub does not know drops
@@ -388,7 +388,7 @@ website reads them on every request).
 entry per flavor, with how the launcher finds that game's client (`products`, `gameDirs`, `exes`, `macApp`) and its
 `portal`. Only `"enabled": true` entries reach the launcher, and its game picker appears only when there is more than
 one, so today players see WoW Forever alone. Turn another flavor's game on only when its realm is up (see
-`flavors/<flavor>/README.md`, and blairham/ForeverLauncher#68 for what the launcher still needs); then `make web-apply`.
+`flavors/<flavor>/README.md`, and TrinityForeverCore/ForeverLauncher#68 for what the launcher still needs); then `make web-apply`.
 
 ## Central login
 
@@ -522,7 +522,7 @@ The upstream images are built by blairham/ForeverCore (`docker/upstream/`, workf
 TrinityCore at a pinned commit, into the ECR repositories `trinitycore-<flavor>` that terraform makes with
 `enable_<flavor> = true`; `flavor_data_groups` gives a flavor's group read access to its data prefix. Each flavor's
 README lists the steps to turn it on: the client (yours), the image, extracting and uploading the game data, the
-databases, the realm, and the launcher (blairham/ForeverLauncher#68). kind-compose (`forever compose`) runs forever's
+databases, the realm, and the launcher (TrinityForeverCore/ForeverLauncher#68). kind-compose (`forever compose`) runs forever's
 realms only.
 
 ## kind-compose

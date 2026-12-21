@@ -17,7 +17,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/blairham/ForeverDeploy/internal/repo"
+	"github.com/TrinityForeverCore/ForeverDeploy/internal/repo"
 )
 
 // Header opens every file Write writes.

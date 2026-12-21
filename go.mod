@@ -1,4 +1,4 @@
-module github.com/blairham/ForeverDeploy
+module github.com/TrinityForeverCore/ForeverDeploy
 
 go 1.26.1
 
