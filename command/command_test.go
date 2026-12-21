@@ -25,6 +25,7 @@ var optionsOf = map[string]any{
 	cmdGitopsCheck:   GitopsCheckOptions{},
 	cmdRealmPlan:     RealmPlanOptions{},
 	cmdRealmAdd:      RealmPlanOptions{},
+	cmdRealmRemove:   RealmRemoveOptions{},
 	cmdRealmDBs:      RealmClusterOptions{},
 	cmdRealmRetire:   RealmClusterOptions{},
 	cmdAuthenticator: AuthenticatorOptions{},
@@ -133,15 +134,54 @@ func run(t *testing.T, root string, args ...string) result {
 	return result{out.String(), errOut.String(), code}
 }
 
+// site is a site whose realm list has one realm group, wow-forever-ptr; SITE_DIR is cleared, so only -site names it.
+func site(t *testing.T) string {
+	t.Helper()
+	t.Setenv("SITE_DIR", "")
+	dir := t.TempDir()
+	env := filepath.Join(dir, "realms", "wow-forever-ptr", "normal", "realm.env")
+	if err := os.MkdirAll(filepath.Dir(env), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(env, []byte("REALM_ID=80\nREALM_TYPE=pve\nWORLD_PORT=8095\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
 // Forever Control shows what the realm command refuses as it is: one sentence on stderr, nothing on stdout, exit 1.
 func TestARefusalIsOneSentenceOnStderr(t *testing.T) {
 	root, err := filepath.Abs("..")
 	if err != nil {
 		t.Fatal(err)
 	}
-	r := run(t, root, "realm", "plan", "--type=pvp", "--name=a'b", "--", "wow-forever-ptr/y")
+	r := run(t, root, "realm", "plan", "--site="+site(t), "--type=pvp", "--name=a'b", "--", "wow-forever-ptr/y")
 	if r.code != 1 || r.out != "" || r.err != "A name is up to 32 letters, digits, spaces and hyphens.\n" {
 		t.Errorf("got code %d, stdout %q, stderr %q", r.code, r.out, r.err)
+	}
+}
+
+// Without a site's realm list, the realm command refuses to change this repo's example.
+func TestWithoutASiteTheRealmCommandRefuses(t *testing.T) {
+	root, err := filepath.Abs("..")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("SITE_DIR", "")
+	for _, args := range [][]string{
+		{"realm", "add", "--type=pvp", "--name=X", "--", "wow-forever-live/pvp"},
+		{"realm", "remove", "wow-forever-live/normal"},
+	} {
+		r := run(t, root, args...)
+		if r.code != 1 || !strings.HasPrefix(r.err, "Your site has no realm list") {
+			t.Errorf("%v: got code %d, stderr %q", args, r.code, r.err)
+		}
+	}
+	// SITE_DIR names the site as -site does
+	t.Setenv("SITE_DIR", site(t))
+	r := run(t, root, "realm", "plan", "--type=pvp", "--name=a'b", "--", "wow-forever-ptr/y")
+	if r.err != "A name is up to 32 letters, digits, spaces and hyphens.\n" {
+		t.Errorf("with SITE_DIR: stderr %q", r.err)
 	}
 }
 
@@ -151,7 +191,7 @@ func TestAValueIsNeverTakenForAnOption(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	r := run(t, root, "realm", "plan", "--type=pvp", "--name=--open", "--", "wow-forever-ptr/y")
+	r := run(t, root, "realm", "plan", "--site="+site(t), "--type=pvp", "--name=--open", "--", "wow-forever-ptr/y")
 	if r.code != 1 || r.err != "A name is up to 32 letters, digits, spaces and hyphens.\n" {
 		t.Errorf("got code %d, stderr %q", r.code, r.err)
 	}

@@ -1,9 +1,11 @@
-// Package realms writes each realm group's and each realm's kustomization (k8s/realms/) from the realm list (realms/).
+// Package realms writes the kustomizations that follow from a site's realm list (realms/): each realm group's and
+// each realm's, and the login's and the bots', which take the settings of the live group's first realm.
 //
 // A realm's kustomization follows from its realm.env alone: its group (the namespace) and ruleset come from its
 // directory, its world port from WORLD_PORT, and its name and id (for the comment) from REALM_NAME and REALM_ID. A
 // group's game load balancer has one port per realm, in WORLD_PORT order. Stubs (ENABLED=0, or a realm.env not two
-// levels down) get nothing. `forever realm add` and `remove` change realms/ and run Write.
+// levels down) get nothing. The Makefile writes them into build/bases/, `forever gitops` into the site repo's
+// gitops/bases/; `forever realm add` and `remove` change the realm list and run Write.
 package realms
 
 import (
@@ -19,10 +21,36 @@ import (
 )
 
 // Header opens every file Write writes.
-const Header = "# Written by `forever realms` from realms/: change the realm there and run `make realms`.\n"
+const Header = "# Written by `forever realms` from your site's realm list (realms/): change the realm there, never this file.\n"
 
 // files are a group's own files, in the order they are made.
 var groupFiles = []string{"kustomization.yaml", "namespace.yaml", "game-lb.yaml", "rbac.yaml"}
+
+// The login's and the bots' kustomizations sit beside the groups', so no realm group may have their names.
+const (
+	Login = "login"
+	Bots  = "bots"
+)
+
+// Options say what to write from where.
+type Options struct {
+	// Realms is the realm list: <group>/<ruleset>/realm.env.
+	Realms string
+	// Out is where the kustomizations go.
+	Out string
+	// Root is the ForeverDeploy checkout (or the site's submodule of it) whose k8s/, flavors/ and versions.env they
+	// build on.
+	Root string
+	// LiveGroup is the realm group whose first realm gives the login and the bots their settings
+	// (SITE_LIVE_GROUP). Without one, they are not written.
+	LiveGroup string
+}
+
+// resolved is o with its directories absolute and their links followed, so the relative paths between them hold.
+func (o Options) resolved() Options {
+	o.Realms, o.Out, o.Root = repo.Resolve(o.Realms), repo.Resolve(o.Out), repo.Resolve(o.Root)
+	return o
+}
 
 // Realm is one realm of a group: its ruleset (its directory) and its realm.env.
 type Realm struct {
@@ -50,6 +78,9 @@ func Groups(realmsDir string) ([]Group, error) {
 		}
 		parts := repo.Parts(path, 3)
 		group, ruleset := parts[0], parts[1]
+		if group == Login || group == Bots {
+			return nil, fmt.Errorf("a realm group cannot be named %s: the %s's kustomization has that name", group, group)
+		}
 		i, ok := index[group]
 		if !ok {
 			i = len(out)
@@ -280,33 +311,128 @@ patches:
 `
 }
 
+// loginFile is the central login (k8s/login) with bnetserver's and the website's settings: the flavor's and the
+// first realm's, with the login's own address.
+func loginFile(group string, r Realm, realmsDir, out, root string) string {
+	here := filepath.Join(out, Login)
+	realm := filepath.Join(realmsDir, group, r.Ruleset)
+	flavor, ok := r.Settings["FLAVOR"]
+	if !ok {
+		flavor = "forever"
+	}
+	return Header + `# The central login (k8s/login), with the settings of the live group's first realm, ` + group + `/` + r.Ruleset + `.
+# Render and apply through the Makefile: make login-diff, make login-apply.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: SITE_LOGIN_NAMESPACE
+# every object and pod, for filtering (kubectl get pods -A -l app.kubernetes.io/part-of=forever)
+labels:
+  - pairs: { app.kubernetes.io/part-of: forever, app.kubernetes.io/component: login }
+    includeTemplates: true
+resources:
+  - ` + rel(
+		filepath.Join(root, "k8s", "login"),
+		here,
+	) + `
+configMapGenerator:
+  # bnetserver's and the website's settings: the flavor's and the first realm's, with the login's own address (below)
+  - name: forever-env
+    envs: [` + rel(
+		filepath.Join(root, "flavors", flavor, "flavor.env"),
+		here,
+	) + `, ` +
+		rel(
+			filepath.Join(realm, "realm.env"),
+			here,
+		) + `]
+    options: { disableNameSuffixHash: true }
+  - name: overrides
+    files:
+      - bnetserver.conf.example=` + rel(
+		filepath.Join(realm, "overrides", "bnetserver.conf.example"),
+		here,
+	) + `
+    options: { disableNameSuffixHash: true }
+patches:
+  # the login's address, the one every launcher is built with; the realms have their groups' own (SITE_<GROUP>_ADDRESS)
+  - target: { kind: ConfigMap, name: forever-env }
+    patch: |-
+      - op: replace
+        path: /data/PUBLIC_ADDRESS
+        value: SITE_PUBLIC_ADDRESS
+`
+}
+
+// botsFile is the bots' chat model (k8s/bots), downloading the model the first realm's bots use.
+func botsFile(group string, r Realm, realmsDir, out, root string) string {
+	here := filepath.Join(out, Bots)
+	realm := filepath.Join(realmsDir, group, r.Ruleset)
+	return Header + `# The bots' chat model (k8s/bots), downloading the one the live group's first realm's bots use (` + group + `/` + r.Ruleset + `).
+# Render and apply through the Makefile: make bots-diff, make bots-apply (bot-chat-pull is a one-shot: make bots-jobs).
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ` + rel(
+		filepath.Join(root, "k8s", "bots"),
+		here,
+	) + `
+configMapGenerator:
+  # the model to download: the one the first realm's bots use (the Bots tab can pull others into the same store)
+  - name: realm
+    envs: [` + rel(
+		filepath.Join(realm, "realm.env"),
+		here,
+	) + `]
+    options:
+      disableNameSuffixHash: true
+      annotations: { config.kubernetes.io/local-config: "true" }
+replacements:
+  - source: { kind: ConfigMap, name: realm, fieldPath: data.BOT_BRIDGE_MODEL }
+    targets:
+      - select: { kind: Job, name: bot-chat-pull }
+        fieldPaths: [spec.template.spec.containers.0.command.2]
+`
+}
+
 // File is one file Write makes: its absolute path and its text.
 type File struct {
 	Path string
 	Text string
 }
 
-// Files is everything under out, in the order it is made.
-func Files(realmsDir, out, root string) ([]File, error) {
-	realmsDir, out = repo.Resolve(realmsDir), repo.Resolve(out)
-	groups, err := Groups(realmsDir)
+// Files is everything under o.Out, in the order it is made.
+func Files(o Options) ([]File, error) {
+	o = o.resolved()
+	groups, err := Groups(o.Realms)
 	if err != nil {
 		return nil, err
 	}
 	var made []File
 	for _, g := range groups {
-		texts := groupFileTexts(g.Name, g.Realms, out, root)
+		texts := groupFileTexts(g.Name, g.Realms, o.Out, o.Root)
 		for _, name := range groupFiles {
-			made = append(made, File{filepath.Join(out, g.Name, name), texts[name]})
+			made = append(made, File{filepath.Join(o.Out, g.Name, name), texts[name]})
 		}
 		for _, r := range g.Realms {
-			made = append(
-				made,
-				File{filepath.Join(out, g.Name, r.Ruleset, "kustomization.yaml"), realmFile(g.Name, r, realmsDir, out, root)},
-			)
+			made = append(made, File{
+				filepath.Join(o.Out, g.Name, r.Ruleset, "kustomization.yaml"),
+				realmFile(g.Name, r, o.Realms, o.Out, o.Root),
+			})
 		}
 	}
-	return made, nil
+	if o.LiveGroup == "" {
+		return made, nil
+	}
+	i := slices.IndexFunc(groups, func(g Group) bool { return g.Name == o.LiveGroup })
+	if i < 0 {
+		return nil, fmt.Errorf("the live realm group %s (SITE_LIVE_GROUP) has no realm in %s", o.LiveGroup, o.Realms)
+	}
+	// its first realm in WORLD_PORT order, the one the group is named after
+	first := groups[i].Realms[0]
+	return append(made,
+		File{filepath.Join(o.Out, Login, "kustomization.yaml"), loginFile(o.LiveGroup, first, o.Realms, o.Out, o.Root)},
+		File{filepath.Join(o.Out, Bots, "kustomization.yaml"), botsFile(o.LiveGroup, first, o.Realms, o.Out, o.Root)},
+	), nil
 }
 
 func dirs(made []File) map[string]bool {
@@ -353,13 +479,13 @@ func same(path, text string) bool {
 	return err == nil && string(have) == text
 }
 
-// Write makes out what the realm list says: it removes what no realm needs, then writes every file that differs.
-func Write(realmsDir, out, root string) ([]File, error) {
-	made, err := Files(realmsDir, out, root)
+// Write makes o.Out what the realm list says: it removes what no realm needs, then writes every file that differs.
+func Write(o Options) ([]File, error) {
+	made, err := Files(o)
 	if err != nil {
 		return nil, err
 	}
-	for _, d := range Stale(out, made) {
+	for _, d := range Stale(o.Out, made) {
 		if err := os.RemoveAll(d); err != nil {
 			return nil, err
 		}
@@ -377,12 +503,13 @@ func Write(realmsDir, out, root string) ([]File, error) {
 	return made, nil
 }
 
-// Differences are what Write would change, one line each; none when out is current.
-func Differences(realmsDir, out, root string) ([]string, error) {
-	made, err := Files(realmsDir, out, root)
+// Differences are what Write would change, one line each; none when o.Out is current.
+func Differences(o Options) ([]string, error) {
+	made, err := Files(o)
 	if err != nil {
 		return nil, err
 	}
+	out := o.Out
 	var found []string
 	names := map[string]bool{}
 	for _, f := range made {

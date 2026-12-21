@@ -19,6 +19,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/blairham/ForeverDeploy/internal/realms"
 	"github.com/blairham/ForeverDeploy/internal/repo"
 	"github.com/blairham/ForeverDeploy/internal/value"
 )
@@ -182,16 +183,32 @@ func isServer(name string) bool {
 	return false
 }
 
-// App is one Argo CD application: its name and its kustomization in this repo.
-type App struct{ Name, Path string }
+// App is one Argo CD application: its name, its base (the kustomization its overlay builds on, relative to the site
+// repo's gitops/), and whether it is a realm's world server.
+type App struct {
+	Name, Path string
+	Realm      bool
+}
 
-// Apps are the apps of a checkout. Stubs (ENABLED=0) and realms for a local cluster (CLUSTER=local, the LTR) are left
-// out, as `make` leaves them out on any cluster but kind-forever. admin-edge (the admin page behind CloudFront) only
-// for a site that has it (SITE_ADMIN_ALB_SG).
-func Apps(root string, site map[string]string) ([]App, error) {
-	found := []App{{"login", "k8s/login"}, {"web", "k8s/web"}, {"bots", "k8s/bots"}, {"admin", "k8s/admin"}}
+// Bases is where, in the site repo's gitops/, the kustomizations that follow from the realm list are written: each
+// realm group's and realm's, the login's and the bots' (`forever realms`).
+const Bases = "bases"
+
+// deployed is a kustomization of this repo, as the site repo's submodule holds it.
+func deployed(path string) string { return filepath.Base(Submodule) + "/" + path }
+
+// Apps are the apps of a realm list. Stubs (ENABLED=0) and realms for a local cluster (CLUSTER=local, the LTR) are
+// left out, as `make` leaves them out on any cluster but kind-forever. admin-edge (the admin page behind CloudFront)
+// only for a site that has it (SITE_ADMIN_ALB_SG).
+func Apps(realmsDir string, site map[string]string) ([]App, error) {
+	found := []App{
+		{Name: "login", Path: Bases + "/login"},
+		{Name: "web", Path: deployed("k8s/web")},
+		{Name: "bots", Path: Bases + "/bots"},
+		{Name: "admin", Path: deployed("k8s/admin")},
+	}
 	if site["SITE_ADMIN_ALB_SG"] != "" {
-		found = append(found, App{"admin-edge", "k8s/admin-edge"})
+		found = append(found, App{Name: "admin-edge", Path: deployed("k8s/admin-edge")})
 	}
 	add := func(a App) {
 		for i := range found {
@@ -202,7 +219,7 @@ func Apps(root string, site map[string]string) ([]App, error) {
 		}
 		found = append(found, a)
 	}
-	for _, env := range repo.Glob(filepath.Join(root, "realms", "*", "*", "realm.env")) {
+	for _, env := range repo.Glob(filepath.Join(realmsDir, "*", "*", "realm.env")) {
 		settings, err := repo.ReadEnv(env)
 		if err != nil {
 			return nil, err
@@ -212,8 +229,8 @@ func Apps(root string, site map[string]string) ([]App, error) {
 		}
 		parts := repo.Parts(env, 3)
 		group, ruleset := parts[0], parts[1]
-		add(App{group, "k8s/realms/" + group})
-		add(App{group + "-" + ruleset, "k8s/realms/" + group + "/" + ruleset})
+		add(App{Name: group, Path: Bases + "/" + group})
+		add(App{Name: group + "-" + ruleset, Path: Bases + "/" + group + "/" + ruleset, Realm: true})
 	}
 	return found, nil
 }
@@ -668,6 +685,18 @@ type writing struct {
 	applications []any
 }
 
+func (w *writing) basesOptions(realmsDir string) realms.Options {
+	return BasesOptions(w.siteDir, w.tree, realmsDir, w.site)
+}
+
+// BasesOptions are where the site repo's bases come from and go: its realm list, its gitops/bases/, and this repo as
+// its submodule (tree) holds it.
+func BasesOptions(siteDir, tree, realmsDir string, site map[string]string) realms.Options {
+	return realms.Options{
+		Realms: realmsDir, Out: filepath.Join(siteDir, "gitops", Bases), Root: tree, LiveGroup: site["SITE_LIVE_GROUP"],
+	}
+}
+
 // stage is the Kargo stage that moves the app's server images, and puts them in it; "" when it has none.
 func (w *writing) stage(app string, k *value.Map) string {
 	var servers []string
@@ -691,7 +720,7 @@ func (w *writing) stage(app string, k *value.Map) string {
 
 // app makes one app's overlay (and a realm's settings files), and its Argo CD application.
 func (w *writing) app(app App) error {
-	objects, err := Render(filepath.Join(w.tree, app.Path))
+	objects, err := Render(filepath.Join(w.dir, app.Path))
 	if err != nil {
 		return err
 	}
@@ -700,11 +729,11 @@ func (w *writing) app(app App) error {
 	if err != nil {
 		return err
 	}
-	k, err := Overlay(objects, "../../ForeverDeploy/"+app.Path, w.site, kept)
+	k, err := Overlay(objects, "../../"+app.Path, w.site, kept)
 	if err != nil {
 		return err
 	}
-	if strings.Count(app.Path, "/") == 3 { // a realm's world server: k8s/realms/<group>/<ruleset>
+	if app.Realm {
 		made, paths := SettingsFiles(w.siteDir, app.Name, objects)
 		for _, s := range made {
 			if s.Make {
@@ -789,7 +818,16 @@ func Write(root, siteDir, ref string, say func(string)) error {
 	if w.site, err = SiteValues(siteDir, w.tree); err != nil {
 		return err
 	}
-	apps, err := Apps(w.tree, w.site)
+	// the kustomizations that follow from the site's realm list, which Argo CD cannot write for itself
+	realmsDir, _ := repo.RealmList(siteDir, w.tree)
+	bases, err := realms.Write(w.basesOptions(realmsDir))
+	if err != nil {
+		return err
+	}
+	for _, f := range bases {
+		say(relTo(siteDir, f.Path))
+	}
+	apps, err := Apps(realmsDir, w.site)
 	if err != nil {
 		return err
 	}
@@ -927,6 +965,19 @@ func Check(root, siteDir string, say func(string)) error {
 	if len(found) == 0 {
 		return refuse("no overlays there: run write first")
 	}
+	// the bases first: an overlay that matches a stale base still deploys the old realm list
+	realmsDir, _ := repo.RealmList(siteDir, from)
+	stale, err := realms.Differences(BasesOptions(siteDir, from, realmsDir, site))
+	if err != nil {
+		return err
+	}
+	for _, line := range stale {
+		say(relTo(siteDir, line))
+	}
+	if len(stale) > 0 {
+		return refuse("gitops/%s does not match %s: run write", Bases, relTo(siteDir, realmsDir))
+	}
+	say(fmt.Sprintf("%s: what %s gives", Bases, relTo(siteDir, realmsDir)))
 	wrong := 0
 	for _, path := range found {
 		count, same, err := checkOne(path, site)

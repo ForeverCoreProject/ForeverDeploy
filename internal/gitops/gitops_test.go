@@ -408,7 +408,7 @@ func TestAStubRealmIsNotAnApp(t *testing.T) {
 	for realm, env := range map[string]string{"wow-x-live/normal": "ENABLED=1\n", "wow-x-live/pvp": "ENABLED=0\n", "wow-x-ltr/normal": "CLUSTER=local\n"} {
 		write(t, filepath.Join(r, "realms", realm, "realm.env"), env)
 	}
-	apps, err := Apps(r, nil)
+	apps, err := Apps(filepath.Join(r, "realms"), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -421,7 +421,29 @@ func TestAStubRealmIsNotAnApp(t *testing.T) {
 			t.Errorf("%s is an app", not)
 		}
 	}
-	same(t, "group's path", found["wow-x-live"], "k8s/realms/wow-x-live")
+	same(t, "group's path", found["wow-x-live"], "bases/wow-x-live")
+}
+
+// The apps that follow from the realm list build on the site's own bases; the rest on this repo's kustomizations, as
+// the submodule holds them.
+func TestWhereEachAppsBaseIs(t *testing.T) {
+	r := t.TempDir()
+	write(t, filepath.Join(r, "g/normal/realm.env"), "WORLD_PORT=8085\n")
+	apps, err := Apps(r, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []App{
+		{Name: "login", Path: "bases/login"},
+		{Name: "web", Path: "ForeverDeploy/k8s/web"},
+		{Name: "bots", Path: "bases/bots"},
+		{Name: "admin", Path: "ForeverDeploy/k8s/admin"},
+		{Name: "g", Path: "bases/g"},
+		{Name: "g-normal", Path: "bases/g/normal", Realm: true},
+	}
+	if !slices.Equal(apps, want) {
+		t.Errorf("apps\n got  %+v\n want %+v", apps, want)
+	}
 }
 
 func TestARealmGetsItsSiteSettingsMadeOnceAndNamedInItsOverlay(t *testing.T) {
@@ -456,7 +478,7 @@ func TestARealmGetsItsSiteSettingsMadeOnceAndNamedInItsOverlay(t *testing.T) {
 }
 
 func TestTheAdminPageBehindCloudFrontIsAnAppOnlyWhereTheSiteHasIt(t *testing.T) {
-	r := root(t)
+	r := filepath.Join(root(t), "realms")
 	for _, s := range []map[string]string{{"SITE_REGISTRY": "r"}, {"SITE_ADMIN_ALB_SG": ""}} {
 		apps, err := Apps(r, s)
 		if err != nil {
@@ -470,16 +492,20 @@ func TestTheAdminPageBehindCloudFrontIsAnAppOnlyWhereTheSiteHasIt(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	same(t, "admin-edge", names(apps)["admin-edge"], "k8s/admin-edge")
+	same(t, "admin-edge", names(apps)["admin-edge"], "ForeverDeploy/k8s/admin-edge")
 }
 
-func TestThisReposApps(t *testing.T) {
-	apps, err := Apps(root(t), nil)
+// This repo's example realm list: one group, one realm, and the stub left out.
+func TestThisReposExampleApps(t *testing.T) {
+	apps, err := Apps(filepath.Join(root(t), "realms"), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	found := names(apps)
-	for _, want := range []string{"login", "web", "bots", "wow-forever-live", "wow-forever-live-normal", "wow-forever-ptr-normal"} {
+	if len(found) != 6 {
+		t.Errorf("apps %v, want the four and the example's group and realm", found)
+	}
+	for _, want := range []string{"login", "web", "bots", "admin", "wow-forever-live", "wow-forever-live-normal"} {
 		if _, ok := found[want]; !ok {
 			t.Errorf("%s is not an app", want)
 		}

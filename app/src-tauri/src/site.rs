@@ -80,12 +80,40 @@ pub struct Site {
     pub env: BTreeMap<String, String>,
 }
 
+/// The site folder, as the Makefile finds it: SITE_DIR, else the SITE_DIR that ~/.config/forever/forever.mk sets, else
+/// ~/.config/forever/eks.
+pub fn site_dir() -> Result<PathBuf> {
+    if let Some(d) = std::env::var_os("SITE_DIR") {
+        return Ok(PathBuf::from(d));
+    }
+    let home = dirs::home_dir().ok_or("no home folder")?;
+    let mk = std::fs::read_to_string(home.join(".config/forever/forever.mk")).unwrap_or_default();
+    Ok(site_dir_in(&mk, &home).unwrap_or_else(|| home.join(".config/forever/eks")))
+}
+
+/// The SITE_DIR a forever.mk sets (SITE_DIR := …, ?= or =), with $(HOME), ${HOME} or a leading ~ as the home folder.
+fn site_dir_in(mk: &str, home: &Path) -> Option<PathBuf> {
+    fn set(rest: &str) -> Option<&str> {
+        rest.trim_start().trim_start_matches([':', '?']).strip_prefix('=').map(str::trim)
+    }
+    let value = mk.lines().filter_map(|l| l.trim().strip_prefix("SITE_DIR")).filter_map(set).last()?;
+    let home = home.display().to_string();
+    let value = value.replace("$(HOME)", &home).replace("${HOME}", &home);
+    let value = match value.strip_prefix('~') {
+        Some(rest) if rest.is_empty() || rest.starts_with('/') => format!("{home}{rest}"),
+        _ => value,
+    };
+    (!value.is_empty()).then(|| PathBuf::from(value))
+}
+
+/// The realm list: the site's realms/, else the checkout's example (README, "Your realms"), as the Makefile reads it.
+pub fn realm_list(repo: &Path) -> PathBuf {
+    site_dir().map(|d| d.join("realms")).ok().filter(|d| d.is_dir()).unwrap_or_else(|| repo.join("realms"))
+}
+
 impl Site {
     pub fn load() -> Result<Self> {
-        let dir = match std::env::var_os("SITE_DIR") {
-            Some(d) => PathBuf::from(d),
-            None => dirs::home_dir().ok_or("no home folder")?.join(".config/forever/eks"),
-        };
+        let dir = site_dir()?;
         let env = read_env(&dir.join("site.env"));
         if env.is_empty() {
             return Err(format!("No site.env in {}. The README's \"Your site\" section says how to make one.", dir.display()));
@@ -99,7 +127,7 @@ impl Site {
     }
 }
 
-/// A realm as the repo describes it: realms/<realm>/ or realms/<group>/<ruleset>/.
+/// A realm as the realm list describes it: <realm>/ or <group>/<ruleset>/.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Realm {
     /// The Makefile's REALM: "forever" or "wow-forever-live/pvp".
@@ -113,10 +141,15 @@ pub struct Realm {
     pub workload: String,
 }
 
+/// The realms of the checkout's site (realm_list).
 pub fn realms(repo: &Path) -> Vec<Realm> {
+    realms_in(&realm_list(repo))
+}
+
+pub fn realms_in(list: &Path) -> Vec<Realm> {
     let mut found = Vec::new();
-    for group in folders(&repo.join("realms")) {
-        let dir = repo.join("realms").join(&group);
+    for group in folders(list) {
+        let dir = list.join(&group);
         if dir.join("realm.env").is_file() {
             found.push(realm(&dir, &group, "forever", "worldserver".into()));
         }
@@ -185,6 +218,11 @@ impl Target {
 
 /// What this checkout's Makefile can deploy, in the order an apply of everything takes.
 pub fn targets(repo: &Path) -> Vec<Target> {
+    targets_in(repo, &realm_list(repo))
+}
+
+/// The same, with the realm list at `list`.
+pub fn targets_in(repo: &Path, realm_list: &Path) -> Vec<Target> {
     let makefile = std::fs::read_to_string(repo.join("Makefile")).unwrap_or_default();
     let has = |t: &str| makefile.lines().any(|l| l.starts_with(&format!("{t}-apply:")));
     let shared = |id: &str, title: &str, detail: &str| {
@@ -194,7 +232,7 @@ pub fn targets(repo: &Path) -> Vec<Target> {
     list.extend(shared("login", "Login", "What every realm's login shares"));
     list.extend(shared("bots", "Bots", "The bots' chat model, shared by every realm"));
     let mut groups: Vec<String> = Vec::new();
-    for r in realms(repo).into_iter().filter(|r| r.enabled) {
+    for r in realms_in(realm_list).into_iter().filter(|r| r.enabled) {
         if let Some((group, _)) = r.id.split_once('/') {
             if !groups.iter().any(|g| g == group) {
                 groups.push(group.into());
@@ -225,11 +263,11 @@ mod tests {
         write(repo, "realms/forever/realm.env", "# ENABLED=0\nREALM_NAME=Forever\nREALM_TYPE=pve\n");
         write(repo, "realms/forever/versions.env", "WORLDSERVER_TAG=v1\n");
         write(repo, "realms/classic/realm.env", "ENABLED=0\nREALM_NAME=Classic\n");
-        let found = realms(repo);
+        let found = realms_in(&repo.join("realms"));
         assert_eq!(found.len(), 2);
         assert!(!found[0].enabled && found[1].enabled);
         assert_eq!((found[1].namespace.as_str(), found[1].workload.as_str(), found[1].version.as_str()), ("forever", "worldserver", "v1"));
-        let ids: Vec<String> = targets(repo).into_iter().map(|t| t.id).collect();
+        let ids: Vec<String> = targets_in(repo, &repo.join("realms")).into_iter().map(|t| t.id).collect();
         assert_eq!(ids, ["login", "realm:forever", "web"], "no bots target in this Makefile, no stub");
     }
 
@@ -238,15 +276,31 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let repo = dir.path();
         write(repo, "Makefile", "bots-apply: x\nlogin-apply: x\nweb-apply: x\nrealm-apply: x\n");
-        write(repo, "realms/live/normal/realm.env", "REALM_NAME=Forever\n");
-        write(repo, "realms/live/pvp/realm.env", "REALM_NAME=Forever PvP\n");
-        write(repo, "realms/ptr/normal/realm.env", "REALM_NAME=PTR\nENABLED=0\n");
-        let pvp = &realms(repo)[1];
+        // the realm list is the site's, outside the checkout
+        let site = tempfile::tempdir().unwrap();
+        write(site.path(), "realms/live/normal/realm.env", "REALM_NAME=Forever\n");
+        write(site.path(), "realms/live/pvp/realm.env", "REALM_NAME=Forever PvP\n");
+        write(site.path(), "realms/ptr/normal/realm.env", "REALM_NAME=PTR\nENABLED=0\n");
+        let list_dir = site.path().join("realms");
+        let pvp = &realms_in(&list_dir)[1];
         assert_eq!((pvp.id.as_str(), pvp.namespace.as_str(), pvp.workload.as_str()), ("live/pvp", "live", "world-pvp"));
-        let list = targets(repo);
+        let list = targets_in(repo, &list_dir);
         let ids: Vec<&str> = list.iter().map(|t| t.id.as_str()).collect();
         assert_eq!(ids, ["login", "bots", "realm:live", "realm:live/normal", "realm:live/pvp", "web"]);
         assert_eq!(list[4].make("apply"), ["realm-apply", "REALM=live/pvp"]);
         assert_eq!(list[0].make("diff"), ["login-diff"]);
+    }
+
+    /// The site is where the Makefile finds it: forever.mk's SITE_DIR, the last one set.
+    #[test]
+    fn the_site_forever_mk_names() {
+        let home = Path::new("/home/x");
+        let mk = "# SITE_DIR := /no\nSITE_DIR := $(HOME)/Sites/Mine\nSECRETS := ~/s.env\n";
+        assert_eq!(site_dir_in(mk, home), Some(PathBuf::from("/home/x/Sites/Mine")));
+        assert_eq!(site_dir_in("SITE_DIR ?= ~/a\nSITE_DIR = ${HOME}/b\n", home), Some(PathBuf::from("/home/x/b")));
+        assert_eq!(site_dir_in("SITE_DIR=~/a\n", home), Some(PathBuf::from("/home/x/a")));
+        assert_eq!(site_dir_in("SITE_DIRS := /no\nSECRETS := /s\n", home), None);
+        assert_eq!(site_dir_in("SITE_DIR := /yes\nSITE_DIRS := /no\n", home), Some(PathBuf::from("/yes")));
+        assert_eq!(site_dir_in("", home), None);
     }
 }

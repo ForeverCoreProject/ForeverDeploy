@@ -15,16 +15,17 @@ the buckets and the AWS profile live in your own `site.env`, and the passwords i
 |---|---|
 | `versions.env` | Versions shared by everything: website image, launcher release (`LAUNCHER_TAG`), Ollama/MySQL/aws-cli images, the registry |
 | `flavors/<flavor>/` | A server codebase and client: `flavor.env` (client build, …) and `versions.env` (its login server, `BNETSERVER_TAG`) |
-| `realms/<realm>/realm.env` | One realm: `FLAVOR`, `REALM_ID`, `REALM_TYPE` (pve/pvp/rp/rppvp), name, address, database, bots (`BOT_*`) |
-| `realms/<realm>/versions.env` | That realm's world server and bot-bridge builds |
-| `realms/<realm>/overrides/worldserver.conf` | Every worldserver.conf setting for that realm: rates, PvP rules, bot tuning (`Playerbot.*`) |
+| `realms/` | **An example** realm list: one group with one realm, and the `classic` stub. Your own realm list lives in your site ("Your realms"); this one is used only when your site has none |
+| `<realm list>/<group>/<ruleset>/realm.env` | One realm: `FLAVOR`, `REALM_ID`, `REALM_TYPE` (pve/pvp/rp/rppvp), name, address, database, bots (`BOT_*`) |
+| `<realm list>/<group>/<ruleset>/versions.env` | That realm's world server and bot-bridge builds |
+| `<realm list>/<group>/<ruleset>/overrides/worldserver.conf` | Every worldserver.conf setting for that realm: rates, PvP rules, bot tuning (`Playerbot.*`) |
 | `website/web.env` | The website's own settings (patch-notes and launcher repositories) |
 | `website/sources.json` | The launcher's Addons tab: each addon's repository and pinned release (`"tag"`) |
 | `website/breaking-news.txt` | The game's Breaking News box on the login and character-select screens |
 | `website/games.json` | The games the launcher offers (one per flavor) and how it finds each client; `enabled: false` hides one (`/api/games`) |
 | `website/launcher_news.json` | *(optional, not created yet)* The launcher's and website's news cards; absent = the built-in ones (see "News") |
 | `k8s/server/` | The server's manifests (`base`, generic `eks` overlay), vendored from ForeverCore's release branch (then named `eks`) |
-| `k8s/realms/<group>/<ruleset>/` | A realm as deployed: the world server plus that realm's and flavor's versions and settings. Written from `realms/` by `make realms` (`forever realms`); never edited by hand |
+| `build/bases/` | *(not committed)* Each realm group and realm as deployed, and the login and bots with the live group's settings: written from the realm list by `make realms` (`forever realms`) before every render, diff and apply. Your site repo's `gitops/bases/` is the same, for Argo CD |
 | `k8s/web/` | The website: ForeverLauncher's `k8s/` at a pinned commit, plus everything in `website/` |
 | `k8s/login/` | The central login's shared parts: `login-db-tunnel`, the way in to the auth database for realms outside the cluster |
 | `k8s/jobs/` | One-shot Jobs run by hand (`rds-init`) |
@@ -56,8 +57,20 @@ Some names have defaults: `site.defaults.env` in this repo holds this deployment
 `SITE_LOGIN_NAMESPACE`, and the realm groups', `SITE_LIVE_GROUP`, `SITE_PTR_GROUP`, `SITE_LTR_GROUP`). A key set in
 your `site.env` wins; one left out keeps the default. The Makefile, terraform (through `make tf-plan` / `tf-apply`) and
 `forever gitops` all read it. So far the login, the website, the admin page, the bots' rights, `rds-init` and the
-local cluster follow these names. The realm groups' own directories (`realms/`, `k8s/realms/`, `compose/`) still
-carry this deployment's names, until they move to the site repo (#42).
+local cluster follow these names, and so do the realm groups ("Your realms"). The hand-written compose files
+(`compose/forever.yml`, `compose/ltr.yml`) still name this deployment's realm groups.
+
+### Your realms
+
+Your realm list is yours too: `realms/<group>/<ruleset>/` in your site folder (`realm.env`, `overrides/`,
+`versions.env`). Every `make` target, `forever realms`, `forever gitops` and `forever realm` read it from there, and
+the realm commands (`forever realm add`, `remove`, `make realm-pull`) change it there. When your site has no
+`realms/`, this repo's `realms/` is used: an example with one group named with the defaults (`wow-forever-live`) and
+one realm, and the `classic` stub. `forever realm add` and `remove` never change the example. To start your own list,
+copy it into your site (`cp -R realms <site>/realms`) and change it there (`realms/README.md`).
+
+The kustomizations a realm needs are written from the list, never by hand: into `build/bases/` by `make realms`, which
+every render, diff and apply runs first, and into your site repo's `gitops/bases/` by `make gitops`.
 
 ### Keeping your site in a private repo
 
@@ -103,15 +116,18 @@ What changes, and who changes it:
 | Change | How it goes out |
 |---|---|
 | A server build | Kargo: automatic to the PTR, a promotion to live |
-| Anything in this repo (a realm, its settings, the website or launcher version, a new realm group) | merge it here, then `make gitops` and commit the site repo; then Sync in Argo CD |
+| A realm, its settings, a new realm group | change your site's realm list (`forever realm add`, `remove`, or by hand), then `make gitops` and commit the site repo; then Sync in Argo CD |
+| Anything in this repo (the website or launcher version, a kustomization) | merge it here, then `make gitops` and commit the site repo; then Sync in Argo CD |
 | A value in `site.env` | the same: `make gitops`, commit, Sync |
 
 `make gitops SITE_DIR=<your site repo>` writes `gitops/` there:
 
 - `gitops/ForeverDeploy`: this repo at a pushed commit (`GITOPS_REF`, default `origin/main`), as a git submodule that Argo
   CD checks out with your site.
+- `gitops/bases/`: each realm group and realm as deployed, and the login and bots with the live group's settings,
+  written from your realm list ("Your realms"); Argo CD cannot run `forever realms`, so they are committed.
 - `gitops/apps/<app>/kustomization.yaml`: one per Argo CD application (the login, the website, the bots, each realm group and
-  each realm). Each is this repo's kustomization plus your `site.env` values. A value is a patch that first checks the
+  each realm). Each is a base (`gitops/bases/…`, or this repo's kustomization) plus your `site.env` values. A value is a patch that first checks the
   field still holds its `SITE_*` token, so after a change here a patch that no longer fits fails the sync instead of
   writing to the wrong field. Server versions Kargo has promoted are kept; everything else is written again.
 - `gitops/argocd.yaml` and `gitops/kargo.yaml`: the applications and the Kargo project, warehouse and stages.
@@ -400,7 +416,7 @@ With `site.defaults.env`'s names (your `site.env` may choose others, "Your site"
 | Namespace | Holds |
 |---|---|
 | `wow-forever-login` | the central login: bnetserver, its NLB, the website, `login-db-tunnel` (`k8s/login`, `k8s/web`) |
-| `wow-forever-live`, `wow-forever-ptr` | a realm group: its world servers (`world-<ruleset>`), their NLB and the game data (`k8s/realms/<group>`) |
+| `wow-forever-live`, `wow-forever-ptr` | a realm group: its world servers (`world-<ruleset>`), their NLB and the game data (`build/bases/<group>`, from the realm list) |
 | `bots` | the bots' chat model (`k8s/bots`) |
 
 The hand-made Secrets (`forever-secrets`, `forever-certs`, `forever-web-secrets`) live in `wow-forever-login`;
@@ -408,7 +424,7 @@ The hand-made Secrets (`forever-secrets`, `forever-certs`, `forever-web-secrets`
 
 ## The LTR: trying a build on this machine
 
-The local kind cluster (`CONTEXT=kind-forever`) runs the **LTR**, a realm group of this machine alone: `realms/wow-forever-ltr/`
+The local kind cluster (`CONTEXT=kind-forever`) runs the **LTR**, a realm group of this machine alone: `wow-forever-ltr` in your realm list
 (Normal, PvP and RP, each with `CLUSTER=local`) in the namespace `wow-forever-ltr`, with its own login and website in
 `wow-forever-login` and its own databases on the RDS stand-in. With `CONTEXT=kind-forever` the Makefile renders and
 applies the LTR's realms only; on any other cluster never (`realm-diff` and `realm-apply` refuse a realm of the other
@@ -435,12 +451,13 @@ and volume are deleted. Bots use their built-in lines for those minutes; no worl
 
 ## Adding a realm
 
-A realm is a directory under `realms/<group>/<ruleset>/` (`realm.env`, `overrides/`, `versions.env`). Its kustomization
-under `k8s/realms/` is written from it by `forever realms`, together with its group's namespace, game NLB (one port per
-realm, in `WORLD_PORT` order) and the website's rights there: run `make realms` after adding, removing or renaming a
-realm directory by hand, or after changing its `WORLD_PORT`, `REALM_NAME` or `REALM_ID`. `forever realm add` and
-`remove` run it themselves. Never edit `k8s/realms/` by hand: every render, diff and apply checks it against
-`realms/` first and stops if they disagree.
+A realm is a directory `realms/<group>/<ruleset>/` in your site (`realm.env`, `overrides/`, `versions.env`; "Your
+realms"). `forever realm add -site=<site>` makes one and `forever realm remove -site=<site>` takes one away, in the site
+alone; commit the site repo, then `make gitops`. Its kustomization is written from it by `forever realms`, together
+with its group's namespace, game NLB (one port per realm, in `WORLD_PORT` order) and the website's rights there: into
+`build/bases/`, which every render, diff and apply writes again first, and into the site's `gitops/bases/` by `make
+gitops`. Never edit either by hand. (Forever Control's Realms page does not open the site repo's pull request yet: it
+says the commands to run instead.)
 
 The history below is from the single-realm days; a second realm of the same flavor needed, in this order:
 
@@ -451,7 +468,7 @@ The history below is from the single-realm days; a second realm of the same flav
    first (the worldserver fills empty ones).
 2. **A flavor kustomization** (`k8s/flavors/<flavor>/`): bnetserver and the NLB move out of the first
    realm into it, with the same object names so nothing is recreated.
-3. **The realm**: `k8s/realms/<realm>/` with `nameSuffix: -<realm>`, its own `forever-env`/`overrides`, its own world
+3. **The realm**: `k8s/realms/<realm>/` (now `build/bases/<group>/<ruleset>/`) with `nameSuffix: -<realm>`, its own `forever-env`/`overrides`, its own world
    port on the NLB, and its own game data volume (the `game-data` claim is ReadWriteOnce).
 
 **Taking a realm away**: stop its worldserver (it reads offline), set `REALM_SECURITY=3` (administrators alone see

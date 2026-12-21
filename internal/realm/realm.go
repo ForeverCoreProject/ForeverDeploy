@@ -1,6 +1,7 @@
 // Package realm adds a ruleset to a realm group, or takes one away (README, "Adding and removing a ruleset").
 //
-// In the checkout (then commit, open a pull request and deploy as usual): Plan, Add and Remove. In a cluster:
+// In the site's realm list (then commit, open a pull request on the site repo and deploy as usual): Plan, Add and
+// Remove. In a cluster:
 // Databases before a realm's first deploy, and Retire after its removal is merged.
 package realm
 
@@ -65,35 +66,66 @@ type Tool struct {
 	Say   func(string)
 	Sleep func(time.Duration)
 	Now   func() time.Time
-	Root  string
+	// Root is the ForeverDeploy checkout.
+	Root string
+	// Realms is the realm list: the site's realms/, or Root's example when the site has none.
+	Realms string
+	// FromSite says Realms is the site's own: plan, add and remove change only a site's realm list.
+	FromSite bool
 	// Login is the namespace with the login's settings and database secrets.
 	Login string
+	// LiveGroup is the realm group players play on (SITE_LIVE_GROUP): its realms' databases take no group name.
+	LiveGroup string
 }
 
-// New is the realm command on the checkout at root. The login's namespace is SITE_LOGIN_NAMESPACE from the
-// environment (the Makefile and Forever Control pass a site's own), else site.defaults.env's.
-func New(root string, say func(string)) (*Tool, error) {
+// New is the realm command on the checkout at root, for the site at siteDir ("" for none: the checkout's example
+// realm list). The login's namespace is SITE_LOGIN_NAMESPACE from the environment (the Makefile and Forever Control
+// pass a site's own), else the site's site.env's, else site.defaults.env's; the live group is the site's or the
+// default's.
+func New(root, siteDir string, say func(string)) (*Tool, error) {
 	t := &Tool{Root: root, Say: say, Sleep: time.Sleep, Now: time.Now}
 	t.Kubectl = t.kubectl
 	t.Check = t.check
+	t.Realms, t.FromSite = repo.RealmList(siteDir, root)
+	site, err := repo.SiteValues(root, siteDir)
+	if err != nil {
+		return nil, err
+	}
 	t.Login = os.Getenv("SITE_LOGIN_NAMESPACE")
 	if t.Login == "" {
-		text, err := os.ReadFile(filepath.Clean(filepath.Join(root, "site.defaults.env")))
-		if err != nil {
-			return nil, err
-		}
-		found := regexp.MustCompile(`(?m)^SITE_LOGIN_NAMESPACE=(.*)$`).FindStringSubmatch(string(text))
-		if found == nil {
-			return nil, errors.New("site.defaults.env has no SITE_LOGIN_NAMESPACE")
-		}
-		t.Login = strings.TrimSpace(found[1])
+		t.Login = site["SITE_LOGIN_NAMESPACE"]
 	}
+	if t.Login == "" {
+		return nil, errors.New("site.defaults.env has no SITE_LOGIN_NAMESPACE")
+	}
+	t.LiveGroup = site["SITE_LIVE_GROUP"]
 	return t, nil
 }
 
+// bases are where add and remove write the kustomizations that follow from the realm list, to check that they
+// render: the checkout's build/bases/, as the Makefile's.
+func (t *Tool) bases() realms.Options {
+	return realms.Options{
+		Realms: t.Realms, Out: filepath.Join(t.Root, "build", "bases"), Root: t.Root, LiveGroup: t.LiveGroup,
+	}
+}
+
+// editable refuses to change the checkout's example realm list: a site's realms are its own.
+func (t *Tool) editable() error {
+	if t.FromSite {
+		return nil
+	}
+	return refuse("Your site has no realm list (realms/) to change: copy ForeverDeploy's example realms/ into your " +
+		"site, or give the site with -site.")
+}
+
 func (t *Tool) run(stdin string, args ...string) (string, error) {
+	return t.runIn(t.Root, stdin, args...)
+}
+
+func (t *Tool) runIn(dir, stdin string, args ...string) (string, error) {
 	cmd := exec.CommandContext(context.Background(), args[0], args[1:]...)
-	cmd.Dir = t.Root
+	cmd.Dir = dir
 	if stdin != "" {
 		cmd.Stdin = strings.NewReader(stdin)
 	}
@@ -126,9 +158,9 @@ func Split(realm string) (group, rules string, err error) {
 
 type key struct{ group, ruleset string }
 
-// realms are every realm.env of the checkout, in the order of their paths.
+// realms are every realm.env of the realm list, in the order of their paths.
 func (t *Tool) realms() ([]key, map[key]map[string]string) {
-	envs := repo.Glob(filepath.Join(t.Root, "realms", "*", "*", "realm.env"))
+	envs := repo.Glob(filepath.Join(t.Realms, "*", "*", "realm.env"))
 	order := make([]key, 0, len(envs))
 	found := map[key]map[string]string{}
 	for _, p := range envs {
@@ -166,9 +198,20 @@ func (t *Tool) everUsed(name string) (map[string]bool, error) {
 			found[v] = true
 		}
 	}
+	// this checkout's history: the realm list lived here before sites had their own
 	log, err := t.run("", "git", "log", "-p", "--no-color", "--format=", "--", "realms", "local")
 	if err != nil {
 		return nil, err
+	}
+	// and the site's, when its realm list is in a git repository of its own
+	if t.FromSite {
+		if _, notRepo := t.runIn(t.Realms, "", "git", "rev-parse", "--git-dir"); notRepo == nil {
+			mine, err := t.runIn(t.Realms, "", "git", "log", "-p", "--no-color", "--format=", "--", ".")
+			if err != nil {
+				return nil, err
+			}
+			log += mine
+		}
 	}
 	for _, m := range everUsedLine(name).FindAllStringSubmatch(log, -1) {
 		found[strings.TrimSpace(m[1])] = true
@@ -219,6 +262,9 @@ const collation = "utf8mb4_unicode_ci"
 //
 //nolint:gocognit,gocyclo,funlen // the checks run in the order they are said
 func (t *Tool) Plan(w Wish) (Plan, error) {
+	if err := t.editable(); err != nil {
+		return nil, err
+	}
 	group, rules, err := Split(w.Realm)
 	if err != nil {
 		return nil, err
@@ -302,9 +348,15 @@ func (t *Tool) Plan(w Wish) (Plan, error) {
 	for ports[port] {
 		port++
 	}
-	part := strings.ReplaceAll(strings.ReplaceAll(group, "wow-forever-", ""), "-", "_")
+	// the live group's realms' databases are characters_<ruleset>; another group's add its name, less what it shares
+	// with the live group's (the defaults' wow-forever-ptr: characters_ptr_<ruleset>)
+	part := group
+	if prefix, ok := strings.CutSuffix(t.LiveGroup, "live"); ok && prefix != "" {
+		part = strings.ReplaceAll(part, prefix, "")
+	}
+	part = strings.ReplaceAll(part, "-", "_")
 	suffix := part + "_" + rules
-	if part == "live" {
+	if group == t.LiveGroup {
 		suffix = rules
 	}
 	characters, err := t.everUsed("CHARACTERS_DB")
@@ -329,7 +381,7 @@ func (t *Tool) Plan(w Wish) (Plan, error) {
 	return value.NewMap(
 		"realm", w.Realm, "group", group, "ruleset", rules, "source", source, "name", w.Name, "type", w.Type,
 		"id", int64(realmID), "port", int64(port), "characters", "characters_"+suffix, "playerbot", "playerbot_"+suffix,
-		"version", repo.Env(filepath.Join(t.Root, "realms", group, source, "versions.env"))["WORLDSERVER_TAG"],
+		"version", repo.Env(filepath.Join(t.Realms, group, source, "versions.env"))["WORLDSERVER_TAG"],
 		"open", w.Open, "room", room,
 	), nil
 }
@@ -354,7 +406,7 @@ func copyTree(from, to string) error {
 	if _, err := os.Lstat(to); err == nil {
 		return &os.PathError{Op: "copytree", Path: to, Err: os.ErrExist}
 	}
-	//nolint:gosec // G122: the checkout's own realms/, not a directory anyone else writes to
+	//nolint:gosec // G122: the site's own realm list, not a directory anyone else writes to
 	return filepath.WalkDir(from, func(p string, d os.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -451,7 +503,7 @@ func (t *Tool) Add(w Wish) (Plan, error) {
 		text = strings.ReplaceAll(text, group+"/"+old, group+"/"+rules)
 		return worldOld.ReplaceAllLiteralString(text, "world-"+rules)
 	}
-	source, target := filepath.Join(t.Root, "realms", group, old), filepath.Join(t.Root, "realms", group, rules)
+	source, target := filepath.Join(t.Realms, group, old), filepath.Join(t.Realms, group, rules)
 	if err := copyTree(source, target); err != nil {
 		return nil, err
 	}
@@ -461,12 +513,8 @@ func (t *Tool) Add(w Wish) (Plan, error) {
 	if err := writeSettings(filepath.Join(target, "realm.env"), p, w); err != nil {
 		return nil, err
 	}
-	// its kustomization, and its port on the group's NLB
-	if _, err := realms.Write(
-		filepath.Join(t.Root, "realms"),
-		filepath.Join(t.Root, "k8s", "realms"),
-		t.Root,
-	); err != nil {
+	// its kustomization, and its port on the group's NLB, to see that they render
+	if _, err := realms.Write(t.bases()); err != nil {
 		return nil, err
 	}
 	if err := t.Check(group, rules); err != nil {
@@ -483,11 +531,12 @@ func mustGet(m *value.Map, k string) any {
 // check says whether both still render, and whether the new realm's objects carry its name.
 func (t *Tool) check(group, rules string) error {
 	render := []string{"kubectl", "kustomize", "--load-restrictor", "LoadRestrictionsNone"}
-	if _, err := t.run("", append(render, "k8s/realms/"+group)...); err != nil {
+	out := t.bases().Out
+	if _, err := t.run("", append(render, filepath.Join(out, group))...); err != nil {
 		return err
 	}
 	if rules != "" {
-		text, err := t.run("", append(render, "k8s/realms/"+group+"/"+rules)...)
+		text, err := t.run("", append(render, filepath.Join(out, group, rules))...)
 		if err != nil {
 			return err
 		}
@@ -500,6 +549,9 @@ func (t *Tool) check(group, rules string) error {
 
 // Remove takes a realm's files out, and its kustomization and port (realms.Write).
 func (t *Tool) Remove(realm string) (*value.Map, error) {
+	if err := t.editable(); err != nil {
+		return nil, err
+	}
 	group, rules, err := Split(realm)
 	if err != nil {
 		return nil, err
@@ -533,15 +585,11 @@ func (t *Tool) Remove(realm string) (*value.Map, error) {
 	if id, idErr := atoi(this["REALM_ID"]); idErr == nil && id == first {
 		return nil, refuse("%s is the first realm of %s: the group is named after it, so it cannot be removed.", realm, group)
 	}
-	if err := os.RemoveAll(filepath.Join(t.Root, "realms", group, rules)); err != nil {
+	if err := os.RemoveAll(filepath.Join(t.Realms, group, rules)); err != nil {
 		return nil, err
 	}
-	// drops its kustomization and its port
-	if _, err := realms.Write(
-		filepath.Join(t.Root, "realms"),
-		filepath.Join(t.Root, "k8s", "realms"),
-		t.Root,
-	); err != nil {
+	// drops its kustomization and its port, to see that the group still renders
+	if _, err := realms.Write(t.bases()); err != nil {
 		return nil, err
 	}
 	if err := t.Check(group, ""); err != nil {
@@ -804,7 +852,7 @@ func (t *Tool) Databases(realm string, c Cluster) error {
 	_, known := t.realms()
 	settings, ok := known[key{group, rules}]
 	if !ok || len(settings) == 0 {
-		return refuse("There is no %s in this checkout.", realm)
+		return refuse("There is no %s in the realm list.", realm)
 	}
 	var sql []string
 	for _, d := range [][2]string{
@@ -852,10 +900,10 @@ func (t *Tool) Retire(realm string, c Cluster) error {
 	}
 	order, known := t.realms()
 	if _, ok := known[key{group, rules}]; ok {
-		return refuse("%s is still in this checkout. Merge its removal first.", realm)
+		return refuse("%s is still in the realm list. Merge its removal first.", realm)
 	}
 	if !slices.ContainsFunc(order, func(k key) bool { return k.group == group }) {
-		return refuse("This checkout knows no realm group %s.", group)
+		return refuse("The realm list has no realm group %s.", group)
 	}
 	labels := "forever.game/group=" + group + ",forever.game/realm=" + rules
 	text, err := t.Kubectl(c.Context, "", "-n", group, "get", "configmap", "forever-env-"+rules, "-o", "json")

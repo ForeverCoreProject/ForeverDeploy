@@ -1,4 +1,4 @@
-# One world server and its bot-bridge sidecar: a realm (k8s/realms/<group>/<ruleset>) is this base with its own name
+# One world server and its bot-bridge sidecar: a realm (build/bases/<group>/<ruleset>) is this base with its own name
 # suffix (world-normal, world-pvp, ...), settings and port, in its group's namespace. The game data volume is the group's
 # (k8s/game-data): ReadWriteOnce, so every world server of a group runs on the node holding it.
 apiVersion: v1

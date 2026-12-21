@@ -20,9 +20,9 @@ Options take one dash or two (`-site`, `--site`). Errors go to standard error an
 | [`realm plan`](#realm-plan) | Say what adding a ruleset would choose |
 | [`realm remove`](#realm-remove) | Take a ruleset's files out |
 | [`realm retire`](#realm-retire) | Delete what still runs of a removed realm |
-| [`realms`](#realms) | Write or check k8s/realms/ from the realm list |
-| [`realms check`](#realms-check) | Say whether k8s/realms/ is what write would make |
-| [`realms write`](#realms-write) | Write k8s/realms/ from realms/ |
+| [`realms`](#realms) | Write or check the kustomizations that follow from the realm list |
+| [`realms check`](#realms-check) | Say whether the kustomizations are what write would make |
+| [`realms write`](#realms-write) | Write the kustomizations from the realm list |
 
 ## authenticator
 
@@ -121,9 +121,11 @@ Add a ruleset to a realm group, or take one away.
 Usage: forever realm <subcommand> [options] GROUP/RULESET
 
   Adds a ruleset to a realm group, or takes one away (README, "Adding and
-  removing a ruleset"). plan, add and remove work in the checkout: then commit,
-  open a pull request and deploy as usual. databases and retire work in a
-  cluster. Forever Control runs these same commands.
+  removing a ruleset"). plan, add and remove work in your site's realm list
+  (-site, or SITE_DIR: its realms/): then commit, open a pull request on the
+  site repo, 'make gitops', and deploy as usual. They refuse this checkout's
+  example realm list. databases and retire work in a cluster. Forever Control
+  runs these same commands.
 
   plan, add and remove print what they did as one line of JSON. What any of
   them refuses, it says in one sentence on stderr, and exits 1.
@@ -144,12 +146,18 @@ Add a ruleset: write its files.
 ```text
 Usage: forever realm add -type=<type> -name=<name> [options] GROUP/RULESET
 
-  Plans it, then writes it: realms/GROUP/RULESET/, copied from -from and
-  renamed, with its own id, port and databases, and its kustomization and port
-  in k8s/realms/ ('forever realms write'). Then commit, open a pull request
-  and deploy as usual.
+  Plans it, then writes it into your site's realm list: realms/GROUP/RULESET/,
+  copied from -from and renamed, with its own id, port and databases. Then it
+  writes the kustomizations ('forever realms write', into build/bases/) to see
+  that the group and the realm render. Then commit, open a pull request on the
+  site repo, 'make gitops', and deploy as usual.
 
 Options:
+
+  -site=<dir>
+    Your site: its realms/ is the realm list, and its site.env names the live
+    group. Defaults to SITE_DIR from the environment; without either, this
+    checkout's example realm list and site.defaults.env.
 
   -type=<pve|pvp|rp|rppvp>
     Its ruleset. Required. A group shows one realm per ruleset card (Normal,
@@ -183,6 +191,11 @@ Usage: forever realm databases -context=<context> [options] GROUP/RULESET
 
 Options:
 
+  -site=<dir>
+    Your site: its realms/ is the realm list, and its site.env names the live
+    group. Defaults to SITE_DIR from the environment; without either, this
+    checkout's example realm list and site.defaults.env.
+
   -context=<context>
     The cluster. Required.
 
@@ -203,6 +216,11 @@ Usage: forever realm plan -type=<type> -name=<name> [options] GROUP/RULESET
   Changes nothing.
 
 Options:
+
+  -site=<dir>
+    Your site: its realms/ is the realm list, and its site.env names the live
+    group. Defaults to SITE_DIR from the environment; without either, this
+    checkout's example realm list and site.defaults.env.
 
   -type=<pve|pvp|rp|rppvp>
     Its ruleset. Required. A group shows one realm per ruleset card (Normal,
@@ -228,12 +246,20 @@ Options:
 Take a ruleset's files out.
 
 ```text
-Usage: forever realm remove GROUP/RULESET
+Usage: forever realm remove [options] GROUP/RULESET
 
-  Takes realms/GROUP/RULESET/ out, and its kustomization and port. It refuses
-  the first realm (it keeps the accounts database up to date), a group's last,
-  and the realm a group is named after. It stops nothing: after the merge,
-  deploy the group, then 'forever realm retire'.
+  Takes realms/GROUP/RULESET/ out of your site's realm list, and checks that
+  its group still renders without it. It refuses the first realm (it keeps the
+  accounts database up to date), a group's last, and the realm a group is named
+  after. It stops nothing: after the merge and 'make gitops', deploy the group,
+  then 'forever realm retire'.
+
+Options:
+
+  -site=<dir>
+    Your site: its realms/ is the realm list, and its site.env names the live
+    group. Defaults to SITE_DIR from the environment; without either, this
+    checkout's example realm list and site.defaults.env.
 ```
 
 ## realm retire
@@ -249,6 +275,11 @@ Usage: forever realm retire -context=<context> [options] GROUP/RULESET
 
 Options:
 
+  -site=<dir>
+    Your site: its realms/ is the realm list, and its site.env names the live
+    group. Defaults to SITE_DIR from the environment; without either, this
+    checkout's example realm list and site.defaults.env.
+
   -context=<context>
     The cluster. Required.
 
@@ -258,60 +289,74 @@ Options:
 
 ## realms
 
-Write or check k8s/realms/ from the realm list.
+Write or check the kustomizations that follow from the realm list.
 
 ```text
 Usage: forever realms <subcommand> [options]
 
-  Each realm group's and each realm's kustomization (k8s/realms/) follows from
-  the realm list (realms/): its group (the namespace) and ruleset from its
-  directory, its world port from WORLD_PORT, and its name and id (for the
-  comment) from REALM_NAME and REALM_ID. A group's game load balancer has one
-  port per realm, in WORLD_PORT order. Stubs (ENABLED=0, or a realm.env not two
-  levels down) get nothing. 'forever realm add' and 'remove' run write.
+  The realm list is your site's realms/ (README, "Your realms"), or this
+  checkout's example realms/ when your site has none. From it follow each realm
+  group's and each realm's kustomization: its group (the namespace) and ruleset
+  from its directory, its world port from WORLD_PORT, and its name and id (for
+  the comment) from REALM_NAME and REALM_ID. A group's game load balancer has
+  one port per realm, in WORLD_PORT order. Stubs (ENABLED=0, or a realm.env not
+  two levels down) get nothing. So do the login's and the bots', which take the
+  settings of the live group's (SITE_LIVE_GROUP's) first realm. The Makefile
+  writes them into build/bases/ before every render, diff and apply; 'forever
+  gitops write' writes them into the site repo's gitops/bases/.
 
 Subcommands:
 
-    write    Write k8s/realms/ from realms/
-    check    Say whether k8s/realms/ is what write would make
+    write    Write the kustomizations from the realm list
+    check    Say whether they are what write would make
 ```
 
 ## realms check
 
-Say whether k8s/realms/ is what write would make.
+Say whether the kustomizations are what write would make.
 
 ```text
 Usage: forever realms check [options]
 
   Prints one line for each file write would write or remove, and exits 1 when
-  there is any. 'make realms-check' runs it before every render, diff and
-  apply, so a stale kustomization never reaches the cluster.
+  there is any.
 
 Options:
 
+  -site=<dir>
+    Your site: its realms/ is the realm list, and its site.env names the live
+    group. Defaults to SITE_DIR from the environment; without either, this
+    checkout's example realm list and site.defaults.env.
+
   -realms=<dir>
-    The realm list. Defaults to the checkout's realms/.
+    The realm list, instead of the site's.
 
   -out=<dir>
-    Where the kustomizations go. Defaults to the checkout's k8s/realms/.
+    Where the kustomizations go. Defaults to the checkout's build/bases/.
 ```
 
 ## realms write
 
-Write k8s/realms/ from realms/.
+Write the kustomizations from the realm list.
 
 ```text
 Usage: forever realms write [options]
 
   Writes OUT/<group>/ and OUT/<group>/<ruleset>/ for every realm in
-  REALMS/<group>/<ruleset>/realm.env, and removes what no realm needs. A file
-  that is already right is left alone. 'make realms' runs it.
+  REALMS/<group>/<ruleset>/realm.env, OUT/login/ and OUT/bots/, and removes
+  what no realm needs. A file that is already right is left alone. 'make
+  realms' runs it, and so does every render, diff and apply.
 
 Options:
 
+  -site=<dir>
+    Your site: its realms/ is the realm list, and its site.env names the live
+    group. Defaults to SITE_DIR from the environment; without either, this
+    checkout's example realm list and site.defaults.env.
+
   -realms=<dir>
-    The realm list. Defaults to the checkout's realms/.
+    The realm list, instead of the site's.
 
   -out=<dir>
-    Where the kustomizations go. Defaults to the checkout's k8s/realms/.
+    Where the kustomizations go. Defaults to the checkout's build/bases/.
 ```

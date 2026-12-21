@@ -4,6 +4,7 @@ import (
 	"github.com/hashicorp/cli"
 
 	"github.com/blairham/ForeverDeploy/internal/realm"
+	"github.com/blairham/ForeverDeploy/internal/repo"
 	"github.com/blairham/ForeverDeploy/internal/value"
 )
 
@@ -19,9 +20,11 @@ func (c *RealmCommand) Help() string {
 Usage: forever realm <subcommand> [options] GROUP/RULESET
 
   Adds a ruleset to a realm group, or takes one away (README, "Adding and
-  removing a ruleset"). plan, add and remove work in the checkout: then commit,
-  open a pull request and deploy as usual. databases and retire work in a
-  cluster. Forever Control runs these same commands.
+  removing a ruleset"). plan, add and remove work in your site's realm list
+  (-site, or SITE_DIR: its realms/): then commit, open a pull request on the
+  site repo, 'make gitops', and deploy as usual. They refuse this checkout's
+  example realm list. databases and retire work in a cluster. Forever Control
+  runs these same commands.
 
   plan, add and remove print what they did as one line of JSON. What any of
   them refuses, it says in one sentence on stderr, and exits 1.
@@ -39,12 +42,12 @@ Subcommands:
 // Run implements cli.Command.
 func (c *RealmCommand) Run([]string) int { return cli.RunResultHelp }
 
-func (c *Meta) realmTool() (*realm.Tool, int) {
+func (c *Meta) realmTool(site string) (*realm.Tool, int) {
 	root, err := c.Root()
 	if err != nil {
 		return nil, c.fail("", err)
 	}
-	t, err := realm.New(root, c.say)
+	t, err := realm.New(root, repo.SiteDir(site), c.say)
 	if err != nil {
 		return nil, c.fail("", err)
 	}
@@ -64,12 +67,13 @@ type RealmPlanOptions struct {
 	Name    string `long:"name"                                                         required:"true"`
 	From    string `long:"from"`
 	Context string `long:"context"`
+	Site    string `long:"site"`
 	Open    bool   `long:"open"`
 }
 
 const realmPlanOptionsHelp = `
 Options:
-
+` + siteOptionHelp + `
   -type=<pve|pvp|rp|rppvp>
     Its ruleset. Required. A group shows one realm per ruleset card (Normal,
     PvP, Roleplay).
@@ -89,15 +93,20 @@ Options:
     Also say whether this cluster has room for it.
 `
 
-func (c *Meta) wish(name string, args []string) (realm.Wish, int) {
+// wish is what plan or add is asked for, and the realm command for the site it is asked of.
+func (c *Meta) wish(name string, args []string) (realm.Wish, *realm.Tool, int) {
 	var opts RealmPlanOptions
 	rest, ok := c.Parse(name, &opts, args)
 	if !ok {
-		return realm.Wish{}, 1
+		return realm.Wish{}, nil, 1
 	}
 	which, code := c.oneRealm(name, rest)
 	if code >= 0 {
-		return realm.Wish{}, code
+		return realm.Wish{}, nil, code
+	}
+	t, code := c.realmTool(opts.Site)
+	if code >= 0 {
+		return realm.Wish{}, nil, code
 	}
 	return realm.Wish{
 		Realm:   which,
@@ -106,7 +115,7 @@ func (c *Meta) wish(name string, args []string) (realm.Wish, int) {
 		Source:  opts.From,
 		Open:    opts.Open,
 		Context: opts.Context,
-	}, -1
+	}, t, -1
 }
 
 func (c *Meta) said(m *value.Map, err error) int {
@@ -137,11 +146,7 @@ Usage: forever realm plan -type=<type> -name=<name> [options] GROUP/RULESET
 
 // Run implements cli.Command.
 func (c *RealmPlanCommand) Run(args []string) int {
-	w, code := c.wish(cmdRealmPlan, args)
-	if code >= 0 {
-		return code
-	}
-	t, code := c.realmTool()
+	w, t, code := c.wish(cmdRealmPlan, args)
 	if code >= 0 {
 		return code
 	}
@@ -159,20 +164,17 @@ func (c *RealmAddCommand) Help() string {
 	return helpText(`
 Usage: forever realm add -type=<type> -name=<name> [options] GROUP/RULESET
 
-  Plans it, then writes it: realms/GROUP/RULESET/, copied from -from and
-  renamed, with its own id, port and databases, and its kustomization and port
-  in k8s/realms/ ('forever realms write'). Then commit, open a pull request
-  and deploy as usual.
+  Plans it, then writes it into your site's realm list: realms/GROUP/RULESET/,
+  copied from -from and renamed, with its own id, port and databases. Then it
+  writes the kustomizations ('forever realms write', into build/bases/) to see
+  that the group and the realm render. Then commit, open a pull request on the
+  site repo, 'make gitops', and deploy as usual.
 ` + realmPlanOptionsHelp)
 }
 
 // Run implements cli.Command.
 func (c *RealmAddCommand) Run(args []string) int {
-	w, code := c.wish(cmdRealmAdd, args)
-	if code >= 0 {
-		return code
-	}
-	t, code := c.realmTool()
+	w, t, code := c.wish(cmdRealmAdd, args)
 	if code >= 0 {
 		return code
 	}
@@ -188,18 +190,27 @@ func (c *RealmRemoveCommand) Synopsis() string { return "Take a ruleset's files 
 // Help implements cli.Command.
 func (c *RealmRemoveCommand) Help() string {
 	return helpText(`
-Usage: forever realm remove GROUP/RULESET
+Usage: forever realm remove [options] GROUP/RULESET
 
-  Takes realms/GROUP/RULESET/ out, and its kustomization and port. It refuses
-  the first realm (it keeps the accounts database up to date), a group's last,
-  and the realm a group is named after. It stops nothing: after the merge,
-  deploy the group, then 'forever realm retire'.
-`)
+  Takes realms/GROUP/RULESET/ out of your site's realm list, and checks that
+  its group still renders without it. It refuses the first realm (it keeps the
+  accounts database up to date), a group's last, and the realm a group is named
+  after. It stops nothing: after the merge and 'make gitops', deploy the group,
+  then 'forever realm retire'.
+
+Options:
+` + siteOptionHelp)
+}
+
+// RealmRemoveOptions are realm remove's options.
+type RealmRemoveOptions struct {
+	Site string `long:"site"`
 }
 
 // Run implements cli.Command.
 func (c *RealmRemoveCommand) Run(args []string) int {
-	rest, ok := c.Parse(cmdRealmRemove, nil, args)
+	var opts RealmRemoveOptions
+	rest, ok := c.Parse(cmdRealmRemove, &opts, args)
 	if !ok {
 		return 1
 	}
@@ -207,7 +218,7 @@ func (c *RealmRemoveCommand) Run(args []string) int {
 	if code >= 0 {
 		return code
 	}
-	t, code := c.realmTool()
+	t, code := c.realmTool(opts.Site)
 	if code >= 0 {
 		return code
 	}
@@ -217,12 +228,13 @@ func (c *RealmRemoveCommand) Run(args []string) int {
 // RealmClusterOptions are realm databases' and retire's options.
 type RealmClusterOptions struct {
 	Context string `long:"context" required:"true"`
+	Site    string `long:"site"`
 	DryRun  bool   `long:"dry-run"`
 }
 
 const realmClusterOptionsHelp = `
 Options:
-
+` + siteOptionHelp + `
   -context=<context>
     The cluster. Required.
 
@@ -240,7 +252,7 @@ func (c *Meta) inCluster(name string, args []string, do func(*realm.Tool, string
 	if code >= 0 {
 		return code
 	}
-	t, code := c.realmTool()
+	t, code := c.realmTool(opts.Site)
 	if code >= 0 {
 		return code
 	}

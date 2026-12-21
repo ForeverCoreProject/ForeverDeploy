@@ -19,7 +19,7 @@ To make it live, in order:
    bnetserver on ports that do not collide with Forever's 1119/8081 on the `game` NLB (or a second NLB/IP).
 5. **No bots.** Playerbots are ForeverCore's; upstream TrinityCore has none, so the realm runs `BOT_BRIDGE=0` and
    needs no bot-chat.
-6. **The k8s realm.** `k8s/realms/classic/`, from the forever realm with `nameSuffix: -classic`, its own game-data
+6. **The k8s realm.** the realm kustomization (`build/bases/classic/`), from the forever realm with `nameSuffix: -classic`, its own game-data
    claim and the image above; then `ENABLED=1` in `realms/classic/realm.env`.
 7. **The launcher.** `website/games.json` lists the game for the launcher's game picker (ForeverLauncher);
    `"enabled": true` there once the realm is up.

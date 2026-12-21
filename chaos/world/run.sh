@@ -9,8 +9,11 @@ deploy=$(cd "$here/../.." && pwd)
 repos=$(cd "$deploy/.." && pwd)
 launcher=${FOREVER_LAUNCHER:-$repos/ForeverLauncher}
 plugins=${CHAOS_LAB_PLUGINS:-$repos/chaos-lab/bin/plugins}
-realm=${REALM:-wow-forever-live/normal}
-tag=$(sed -n 's/^WORLDSERVER_TAG=//p' "$deploy/realms/$realm/versions.env")
+# the realm list: this repo's example unless REALMS_DIR names another (your site's realms/), and its live group's first
+# realm unless REALM names another
+realms=${REALMS_DIR:-$deploy/realms}
+realm=${REALM:-$(sed -n 's/^SITE_LIVE_GROUP=//p' "$deploy/site.defaults.env")/normal}
+tag=$(sed -n 's/^WORLDSERVER_TAG=//p' "$realms/$realm/versions.env")
 image=${SERVER_IMAGE:-forever-trinitycore:$tag}
 data=${GAME_DATA:-$deploy/build/game-data}
 [ $# -gt 0 ] || { echo "usage: chaos/world/run.sh <outage> [<outage> ...]" >&2; exit 2; }
@@ -28,7 +31,7 @@ printf 'FROM mysql:8.4\nCOPY 01-trinity.sh /docker-entrypoint-initdb.d/\n' > "$b
 if [ "${BOTS:-on}" = off ]; then
   echo 'Playerbot.Enable = 0' > "$b/overrides/worldserver.conf"
 else
-  cp "$deploy/realms/$realm/overrides/worldserver.conf" "$b/overrides/"
+  cp "$realms/$realm/overrides/worldserver.conf" "$b/overrides/"
 fi
 sed -e "s#\./build/#./#" -e "s#@SERVER_IMAGE@#$image#" -e "s#@GAME_DATA@#$data#" -e "s#@OVERRIDES@#$b/overrides#" \
   "$here/compose.yaml" > "$b/compose.yaml"

@@ -3,7 +3,8 @@
 # with shared.yml before it, on EKS (target eks) or on this machine's kind cluster when there is no remote deployment
 # (target local). The LTR has a project of its own (ltr.yml).
 #
-# Every realm here is a directory under realms/: its settings are that realm.env (env_file, rendered into build/env/ by
+# Every realm here is a directory of the realm list (your site's realms/, which make kc-render links at build/realms):
+# its settings are that realm.env (env_file, rendered into build/env/ by
 # make kc-render), its worldserver.conf that overrides/worldserver.conf, its image tags that versions.env (as
 # <GROUP>_<RULESET>_WORLDSERVER_TAG, build/env/realm-tags.env). Adding a ruleset (forever realm add) also means adding
 # its two services, its config and its bridge volume here.
@@ -121,12 +122,12 @@ services:
     volumes: [bridge-ptr-rp:/bridge]
 
 configs:
-  overrides-live-normal: { file: ../realms/wow-forever-live/normal/overrides/worldserver.conf }
-  overrides-live-pvp: { file: ../realms/wow-forever-live/pvp/overrides/worldserver.conf }
-  overrides-live-rp: { file: ../realms/wow-forever-live/rp/overrides/worldserver.conf }
-  overrides-ptr-normal: { file: ../realms/wow-forever-ptr/normal/overrides/worldserver.conf }
-  overrides-ptr-pvp: { file: ../realms/wow-forever-ptr/pvp/overrides/worldserver.conf }
-  overrides-ptr-rp: { file: ../realms/wow-forever-ptr/rp/overrides/worldserver.conf }
+  overrides-live-normal: { file: ../build/realms/wow-forever-live/normal/overrides/worldserver.conf }
+  overrides-live-pvp: { file: ../build/realms/wow-forever-live/pvp/overrides/worldserver.conf }
+  overrides-live-rp: { file: ../build/realms/wow-forever-live/rp/overrides/worldserver.conf }
+  overrides-ptr-normal: { file: ../build/realms/wow-forever-ptr/normal/overrides/worldserver.conf }
+  overrides-ptr-pvp: { file: ../build/realms/wow-forever-ptr/pvp/overrides/worldserver.conf }
+  overrides-ptr-rp: { file: ../build/realms/wow-forever-ptr/rp/overrides/worldserver.conf }
 
 volumes:
   # each world server's bot bridge folder, shared with its bot-bridge (and the bots' personas and memories)
