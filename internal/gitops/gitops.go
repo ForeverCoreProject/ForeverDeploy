@@ -19,9 +19,9 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/TrinityForeverCore/ForeverDeploy/internal/realms"
-	"github.com/TrinityForeverCore/ForeverDeploy/internal/repo"
-	"github.com/TrinityForeverCore/ForeverDeploy/internal/value"
+	"github.com/ForeverCoreProject/ForeverDeploy/internal/realms"
+	"github.com/ForeverCoreProject/ForeverDeploy/internal/repo"
+	"github.com/ForeverCoreProject/ForeverDeploy/internal/value"
 )
 
 var (

@@ -9,8 +9,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/TrinityForeverCore/ForeverDeploy/internal/repo"
-	"github.com/TrinityForeverCore/ForeverDeploy/internal/value"
+	"github.com/ForeverCoreProject/ForeverDeploy/internal/repo"
+	"github.com/ForeverCoreProject/ForeverDeploy/internal/value"
 )
 
 // copyDir copies this checkout's from into to (files only, modes kept loose).

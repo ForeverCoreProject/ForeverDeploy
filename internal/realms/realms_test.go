@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/TrinityForeverCore/ForeverDeploy/internal/repo"
+	"github.com/ForeverCoreProject/ForeverDeploy/internal/repo"
 )
 
 type fixture struct {

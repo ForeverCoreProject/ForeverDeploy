@@ -1,4 +1,4 @@
-module github.com/TrinityForeverCore/ForeverDeploy
+module github.com/ForeverCoreProject/ForeverDeploy
 
 go 1.26.1
 
