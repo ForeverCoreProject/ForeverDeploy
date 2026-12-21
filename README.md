@@ -24,7 +24,7 @@ the buckets and the AWS profile live in your own `site.env`, and the passwords i
 | `website/games.json` | The games the launcher offers (one per flavor) and how it finds each client; `enabled: false` hides one (`/api/games`) |
 | `website/launcher_news.json` | *(optional, not created yet)* The launcher's and website's news cards; absent = the built-in ones (see "News") |
 | `k8s/server/` | The server's manifests (`base`, generic `eks` overlay), vendored from ForeverCore's release branch (then named `eks`) |
-| `k8s/realms/<realm>/` | A realm as deployed: the eks overlay plus that realm's and flavor's versions and settings |
+| `k8s/realms/<group>/<ruleset>/` | A realm as deployed: the world server plus that realm's and flavor's versions and settings. Written from `realms/` by `make realms` (`tools/realms.py`); never edited by hand |
 | `k8s/web/` | The website: ForeverLauncher's `k8s/` at a pinned commit, plus everything in `website/` |
 | `k8s/login/` | The central login's shared parts: `login-db-tunnel`, the way in to the auth database for realms outside the cluster |
 | `k8s/jobs/` | One-shot Jobs run by hand (`rds-init`) |
@@ -434,9 +434,14 @@ and volume are deleted. Bots use their built-in lines for those minutes; no worl
 
 ## Adding a realm
 
-A realm is a directory under `realms/` plus a kustomization under `k8s/realms/`. The first realm, `forever`, still
-carries what its flavor shares (bnetserver, the `game` NLB) and keeps the unsuffixed object names. A
-second realm of the same flavor needs, in this order:
+A realm is a directory under `realms/<group>/<ruleset>/` (`realm.env`, `overrides/`, `versions.env`). Its kustomization
+under `k8s/realms/` is written from it by `tools/realms.py`, together with its group's namespace, game NLB (one port per
+realm, in `WORLD_PORT` order) and the website's rights there: run `make realms` after adding, removing or renaming a
+realm directory by hand, or after changing its `WORLD_PORT`, `REALM_NAME` or `REALM_ID`. `tools/realm.py add` and
+`remove` run it themselves. Never edit `k8s/realms/` by hand: every render, diff and apply checks it against
+`realms/` first and stops if they disagree.
+
+The history below is from the single-realm days; a second realm of the same flavor needed, in this order:
 
 1. **Server support**: done in ForeverCore's image (`docker/README.md`, "Several realms" and "Central login"). A realm
    is configured by `REALM_ID`, `REALM_NAME`, `REALM_TYPE`, `WORLD_PORT`, its own database names (`CHARACTERS_DB`,

@@ -21,7 +21,10 @@ import sys
 import time
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import realms as realms_tool  # noqa: E402  (tools/realms.py: k8s/realms/ from realms/)
+
+ROOT =Path(__file__).resolve().parents[1]
 def _default(key):
     """A name from site.defaults.env (the Makefile and Forever Control pass a site's own through the environment)."""
     found = re.search(rf'^{key}=(.*)$', (ROOT / 'site.defaults.env').read_text(), re.M)
@@ -125,22 +128,16 @@ def set_key(text, key, value, comment=None):
 def add(args):
     p = plan(args)
     group, old, new = p['group'], p['source'], p['ruleset']
-    was = realms()[group, old]
-    lb = ROOT / 'k8s/realms' / group / 'game-lb.yaml'
-    port_lines = re.findall(r'^ +- \{ name: [a-z0-9]+, port: \d+, targetPort: world-[a-z0-9]+, protocol: TCP \}$', lb.read_text(), re.M)
-    if not port_lines:
-        raise Refused(f'{lb.relative_to(ROOT)} has no list of ports as this script knows it.')
 
     def renamed(text):
         text = text.replace(f'{group}/{old}', f'{group}/{new}')
         return re.sub(rf'\bworld-{old}\b', f'world-{new}', text)
 
-    for base in ('realms', 'k8s/realms'):
-        source, target = ROOT / base / group / old, ROOT / base / group / new
-        shutil.copytree(source, target)
-        for file in target.rglob('*'):
-            if file.is_file():
-                file.write_text(renamed(file.read_text()))
+    source, target = ROOT / 'realms' / group / old, ROOT / 'realms' / group / new
+    shutil.copytree(source, target)
+    for file in target.rglob('*'):
+        if file.is_file():
+            file.write_text(renamed(file.read_text()))
 
     settings = ROOT / 'realms' / group / new / 'realm.env'
     text = settings.read_text()
@@ -151,22 +148,7 @@ def add(args):
     text = set_key(text, 'AUTH_UPDATES', 0, "the auth database's updates are the first realm's to apply")
     text = set_key(text, 'REALM_SECURITY', 0 if p['open'] else 3, 'who sees it: 0 everyone, 3 administrators (auth.realmlist.allowedSecurityLevel)')
     settings.write_text(text)
-
-    kustomization = ROOT / 'k8s/realms' / group / new / 'kustomization.yaml'
-    text = kustomization.read_text()
-    text = re.sub(r'^# Realm .*$', f'# Realm {group}/{new}: "{p["name"]}", realm {p["id"]}, world server world-{new} in namespace {group}, '
-                  f'world port {p["port"]}.', text, count=1, flags=re.M)
-    for pattern, value in ((rf'^nameSuffix: -{old}$', f'nameSuffix: -{new}'), (rf'forever\.game/realm: {old}\b', f'forever.game/realm: {new}'),
-                           (rf'containerPort: {was["WORLD_PORT"]}\b', f'containerPort: {p["port"]}')):
-        text, count = re.subn(pattern, value, text, flags=re.M)
-        if count != 1:
-            raise Refused(f'{kustomization.relative_to(ROOT)} is not laid out as this script knows it ({pattern}).')
-    kustomization.write_text(text)
-
-    last = port_lines[-1]
-    indent = last[:len(last) - len(last.lstrip())]
-    line = f'{indent}- {{ name: {new}, port: {p["port"]}, targetPort: world-{new}, protocol: TCP }}'
-    lb.write_text(lb.read_text().replace(last, f'{last}\n{line}'))
+    realms_tool.write(ROOT / 'realms', ROOT / 'k8s/realms', ROOT)     # its kustomization, and its port on the group's NLB
     check(group, new)
     return p
 
@@ -192,13 +174,8 @@ def remove(args):
         raise Refused(f'{args.realm} is the last realm of {group}. Removing a whole group is done by hand.')
     if int(known[group, ruleset]['REALM_ID']) == min(int(e['REALM_ID']) for (g, _), e in known.items() if g == group):
         raise Refused(f'{args.realm} is the first realm of {group}: the group is named after it, so it cannot be removed.')
-    lb = ROOT / 'k8s/realms' / group / 'game-lb.yaml'
-    text, count = re.subn(rf'^ +- \{{ name: {ruleset}, port: \d+, .*\}}\n', '', lb.read_text(), flags=re.M)
-    if count != 1:
-        raise Refused(f'{lb.relative_to(ROOT)} has no port for {ruleset}.')
-    lb.write_text(text)
-    for base in ('realms', 'k8s/realms'):
-        shutil.rmtree(ROOT / base / group / ruleset)
+    shutil.rmtree(ROOT / 'realms' / group / ruleset)
+    realms_tool.write(ROOT / 'realms', ROOT / 'k8s/realms', ROOT)     # drops its kustomization and its port
     check(group)
     return {'realm': args.realm, 'name': known[group, ruleset].get('REALM_NAME', '')}
 

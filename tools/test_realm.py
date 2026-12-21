@@ -6,14 +6,9 @@ from argparse import Namespace
 from pathlib import Path
 
 import realm
+import realms
 
 LB = '  ports:\n    - { name: normal, port: 8095, targetPort: world-normal, protocol: TCP }\n'
-KUSTOMIZATION = '''# Realm GROUP/normal: "PTR", realm 80
-nameSuffix: -normal
-  - pairs: { forever.game/realm: normal }
-    envs: [realms/GROUP/normal/realm.env]
-        value: { containerPort: 8095, name: world-normal }
-'''
 
 
 class Realms(unittest.TestCase):
@@ -27,6 +22,7 @@ class Realms(unittest.TestCase):
         self.realm('wow-forever-live', 'REALM_ID=70\nREALM_NAME=Forever\nREALM_TYPE=pve\nWORLD_PORT=8085\nCHARACTERS_DB=characters\n')
         self.realm('wow-forever-ptr', 'REALM_ID=80\nREALM_NAME=PTR\nREALM_TYPE=pve\nREALM_GROUP=2\nWORLD_PORT=8095\nCHARACTERS_DB=characters_ptr\nWORLD_DB=world_ptr\nAUTH_UPDATES=0\n')
         self.write('versions.env', 'MYSQL_TAG=8.4\n')
+        realms.write(self.root / 'realms', self.root / 'k8s/realms', self.root)
         self.git('init', '-q')
         self.commit()
 
@@ -37,8 +33,6 @@ class Realms(unittest.TestCase):
     def realm(self, group, settings):
         self.write(f'realms/{group}/normal/realm.env', settings)
         self.write(f'realms/{group}/normal/versions.env', 'WORLDSERVER_TAG=v1\n')
-        self.write(f'k8s/realms/{group}/normal/kustomization.yaml', KUSTOMIZATION.replace('GROUP', group).replace('8095', settings.split('WORLD_PORT=')[1][:4]))
-        self.write(f'k8s/realms/{group}/game-lb.yaml', LB)
 
     def git(self, *args):
         subprocess.run(['git', '-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', '-c', 'core.hooksPath=/dev/null', *args], cwd=self.root, check=True)
@@ -64,8 +58,9 @@ class Realms(unittest.TestCase):
         text = (self.root / 'k8s/realms/wow-forever-ptr/pvp/kustomization.yaml').read_text()
         self.assertNotIn('normal', text)
         self.assertIn('{ containerPort: 8096, name: world-pvp }', text)
-        self.assertEqual((self.root / 'k8s/realms/wow-forever-ptr/game-lb.yaml').read_text(),
-                         LB + '    - { name: pvp, port: 8096, targetPort: world-pvp, protocol: TCP }\n')
+        self.assertTrue((self.root / 'k8s/realms/wow-forever-ptr/game-lb.yaml').read_text().endswith(
+                        LB + '    - { name: pvp, port: 8096, targetPort: world-pvp, protocol: TCP }\n'))
+        self.assertIn('"world-normal", "world-pvp"', (self.root / 'k8s/realms/wow-forever-ptr/rbac.yaml').read_text())
 
     def test_remove_undoes_add(self):
         realm.add(self.args())
