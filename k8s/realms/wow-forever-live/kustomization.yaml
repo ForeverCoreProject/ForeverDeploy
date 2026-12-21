@@ -1,10 +1,11 @@
-# The forever realms' namespace and what they share: the namespace, the game data volume and its sync Job, the game
-# NLB with one world port per ruleset, and the website's rights here. Each realm is a kustomization below it
-# (k8s/realms/wow-forever-live/<ruleset>). Render and apply through the Makefile: make realm-diff REALM=wow-forever-live, make apply.
+# Written by tools/realms.py from realms/: change the realm there and run `make realms`.
+# Realm group wow-forever-live: its namespace and what its realms share: the game data volume and its sync Job, the game
+# NLB with one world port per realm, and the website's rights here. Each realm is a kustomization below it
+# (wow-forever-live/<ruleset>). Render and apply through the Makefile: make realm-diff REALM=wow-forever-live, make apply.
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 namespace: wow-forever-live
-# every object and pod, for filtering (kubectl get pods -A -l forever.game/group=forever)
+# every object and pod, for filtering (kubectl get pods -A -l forever.game/group=wow-forever-live)
 labels:
   - pairs: { app.kubernetes.io/part-of: forever, app.kubernetes.io/component: game-data, forever.game/group: wow-forever-live }
     includeTemplates: true

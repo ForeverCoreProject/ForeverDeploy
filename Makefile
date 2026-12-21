@@ -124,7 +124,7 @@ FORCE:
 # commit of this repo it deploys (pushed; default origin/main).
 GITOPS_REF ?= origin/main
 .PHONY: gitops gitops-check
-gitops:
+gitops: realms-check
 	@git fetch -q origin
 	@python3 tools/gitops.py write --site $(SITE_DIR) --ref $(GITOPS_REF)
 	@python3 tools/gitops.py check --site $(SITE_DIR)
@@ -156,7 +156,7 @@ site-env: build/site.sed
 help:
 	@sed -n 's/^#   //p' Makefile
 
-render: build/site.sed
+render: realms-check build/site.sed
 	@mkdir -p build
 	@for r in $(GROUPS) $(REALMS); do f=build/realm-$$(echo $$r | tr / -).yaml; $(RENDER) k8s/realms/$$r > $$f; echo $$f; done
 	@$(WEB_RENDER) > build/web.yaml; echo build/web.yaml
@@ -206,7 +206,16 @@ no-old-layout:
 	  [ -z "$$old" ] || { echo "$(CONTEXT) still runs the old layout ($$old in the namespace forever): move it before applying this one" >&2; exit 1; }
 
 # --- realms ----------------------------------------------------------------------------------------------------------
-realm-diff: build/site.sed
+# k8s/realms/ is written from realms/ (tools/realms.py): `make realms` after changing a realm's directory, WORLD_PORT,
+# REALM_NAME or REALM_ID by hand (tools/realm.py add and remove run it). Every render, diff and apply checks it first,
+# so a stale kustomization never reaches the cluster.
+.PHONY: realms realms-check
+realms:
+	@python3 tools/realms.py write && git status --short k8s/realms
+realms-check:
+	@python3 tools/realms.py check >/dev/null || { python3 tools/realms.py check >&2; echo "k8s/realms/ does not match realms/: make realms" >&2; exit 1; }
+
+realm-diff: realms-check build/site.sed
 	@$(if $(filter $(REALM_GROUP),$(foreach r,$(REALMS),$(firstword $(subst /, ,$(r))))),:,echo "realm $(REALM) is not one of $(CONTEXT)'s ($(REALMS)): the LTR (CLUSTER=local) is kind-forever's alone" >&2; exit 1)
 	@! grep -qsx 'ENABLED=0' realms/$(REALM)/realm.env || { echo "realm $(REALM) is a stub (ENABLED=0)"; exit 1; }
 	@echo "== $(if $(REALM_RULESET),realm $(REALM) (world-$(REALM_RULESET)),realm group $(REALM): its shared parts) in $(REALM_GROUP)"
@@ -215,7 +224,7 @@ realm-diff: build/site.sed
 	else echo "namespace $(REALM_GROUP) does not exist yet; an apply creates all of:"; \
 	  $(RENDER) k8s/realms/$(REALM) | $(NO_JOBS) | yq '"  " + .kind + " " + .metadata.name' | grep -v '^---$$'; fi
 
-realm-apply: no-old-layout build/site.sed
+realm-apply: no-old-layout realms-check build/site.sed
 	@$(if $(filter $(REALM_GROUP),$(foreach r,$(REALMS),$(firstword $(subst /, ,$(r))))),:,echo "realm $(REALM) is not one of $(CONTEXT)'s ($(REALMS)): the LTR (CLUSTER=local) is kind-forever's alone" >&2; exit 1)
 	@! grep -qsx 'ENABLED=0' realms/$(REALM)/realm.env || { echo "realm $(REALM) is a stub (ENABLED=0)"; exit 1; }
 	@[ -n "$${CONFIRMED:-}" ] || { $(MAKE) --no-print-directory realm-diff; read -r -p "Apply $(REALM)? [y/N] " a; [ "$$a" = y ]; }
@@ -223,7 +232,7 @@ realm-apply: no-old-layout build/site.sed
 
 # Re-runs a realm group's one-shot Jobs (REALM=<group>: game-data-sync); JOB=<name> for one. A Job is immutable, so
 # the old one is replaced.
-realm-jobs: build/site.sed
+realm-jobs: realms-check build/site.sed
 	@$(if $(filter $(REALM_GROUP),$(foreach r,$(REALMS),$(firstword $(subst /, ,$(r))))),:,echo "realm $(REALM) is not one of $(CONTEXT)'s ($(REALMS)): the LTR (CLUSTER=local) is kind-forever's alone" >&2; exit 1)
 	@mkdir -p build
 	@$(RENDER) k8s/realms/$(REALM_GROUP) | $(ONLY_JOBS) | yq 'select("$(JOB)" == "" or .metadata.name == "$(JOB)")' > build/jobs.yaml

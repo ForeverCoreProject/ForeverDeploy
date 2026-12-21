@@ -1,6 +1,7 @@
-# The ptr realms' namespace and what they share: the namespace, the game data volume and its sync Job, the game
-# NLB with one world port per ruleset, and the website's rights here. Each realm is a kustomization below it
-# (k8s/realms/wow-forever-ptr/<ruleset>). Render and apply through the Makefile: make realm-diff REALM=ptr, make apply.
+# Written by tools/realms.py from realms/: change the realm there and run `make realms`.
+# Realm group wow-forever-ptr: its namespace and what its realms share: the game data volume and its sync Job, the game
+# NLB with one world port per realm, and the website's rights here. Each realm is a kustomization below it
+# (wow-forever-ptr/<ruleset>). Render and apply through the Makefile: make realm-diff REALM=wow-forever-ptr, make apply.
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 namespace: wow-forever-ptr

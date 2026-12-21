@@ -1,6 +1,7 @@
-# The world ports of the forever realms, one per ruleset, on this group's own internet-facing NLB. Each port reaches only
+# Written by tools/realms.py from realms/: change the realm there and run `make realms`.
+# The world ports of wow-forever-ltr's realms, one per realm, on this group's own internet-facing NLB. Each port reaches only
 # its own world server: the target port is a name (world-<ruleset>) that only that world server's container carries.
-# Its address is SITE_WOW_FOREVER_LIVE_ADDRESS, the realms' PUBLIC_ADDRESS.
+# Its address is SITE_WOW_FOREVER_LTR_ADDRESS, the realms' PUBLIC_ADDRESS.
 apiVersion: v1
 kind: Service
 metadata:
