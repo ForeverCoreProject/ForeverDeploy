@@ -22,7 +22,8 @@ README.md has the layout and the everyday commands; this file is the rules for c
   add or strip a final newline there; the pre-commit fixers skip them. The same holds for the site repo's `realms/`.
 - **The realm list is the site's** (README, "Your realms"). This repo's `realms/` is an example, used only when the site
   has none: never add a deployment's realm to it. The realm kustomizations are generated (`build/bases/`, the site's
-  `gitops/bases/`) and never committed here.
+  `gitops/bases/`) and never committed here; so are the kind-compose projects (`compose/forever.yml`, `compose/ltr.yml`,
+  `forever compose`). Forever Control changes the realm list, and a realm's versions, with pull requests on the site repo.
 - **Env files take no inline comments.** `KEY=value  # note` makes the comment part of the value. Comments go on their
   own line.
 - **Nothing account-specific enters this repo — it is public.** Secrets live in the site folder's `secrets.env` and

@@ -254,7 +254,7 @@ $('add-form').addEventListener('submit', (ev) => {
     if (planned) {
       await invoke('ruleset_add', { wish });
       $('adding').close();
-      toast('The pull request is open. Merge it, then update the checkout on Deploy.');
+      toast('The pull request is open on your site repo. Merge it, then pull your site and create the realm\'s databases.');
       return;
     }
     const p = await invoke('ruleset_plan', { wish });
@@ -293,10 +293,10 @@ $('type-form').addEventListener('submit', (ev) => {
 });
 
 function removeRealm(w) {
-  askTyped(`Remove ${w.title}`, 'This opens a pull request that takes the realm out of the repo. It keeps running until that is merged and you delete it from the cluster.',
+  askTyped(`Remove ${w.title}`, 'This opens a pull request that takes the realm out of the realm list in your site repo. It keeps running until that is merged and you delete it from the cluster.',
     w.realm, 'Open pull request', async (typed) => {
       await invoke('ruleset_remove', { realm: w.realm, typed });
-      return 'The pull request is open. Merge it, then update the checkout on Deploy.';
+      return 'The pull request is open on your site repo. Merge it, then pull your site.';
     });
 }
 
@@ -576,8 +576,11 @@ $('versions-go').addEventListener('click', () => {
   const list = moves.map((m) => `${m.part.title}: ${m.part.version} → ${m.tag}`).join('\n');
   working($('versions-go'), 'Checking images…', 'versions-error', async () => {
     if (!await ask(`Open a pull request with these versions?\n\n${list}`, { title: 'Forever Control' })) return;
-    await invoke('propose_versions', { wishes: Object.fromEntries(moves.map((m) => [m.part.id, m.tag])) });
-    toast('The pull request is open. Merge it, then update the checkout on Deploy.');
+    const urls = await invoke('propose_versions', { wishes: Object.fromEntries(moves.map((m) => [m.part.id, m.tag])) });
+    // a realm's versions are a pull request on the site repo, the rest one here
+    toast(urls.split('\n').length > 1
+      ? 'The pull requests are open, one on your site repo for the realms and one here. Merge them, then update the checkout and your site on Deploy.'
+      : 'The pull request is open. Merge it, then update the checkout (or your site, for a realm) on Deploy.');
   });
 });
 

@@ -12,12 +12,13 @@ import (
 	"github.com/mattn/go-isatty"
 
 	"github.com/blairham/ForeverDeploy/internal/authenticator"
+	"github.com/blairham/ForeverDeploy/internal/repo"
 )
 
 // AuthenticatorOptions are authenticator's options.
 type AuthenticatorOptions struct {
 	Context   string `long:"context"   required:"true"`
-	Namespace string `long:"namespace"                 default:"wow-forever-login"`
+	Namespace string `long:"namespace"`
 }
 
 // AuthenticatorCommand sets up an authenticator on an administrator's account.
@@ -53,7 +54,7 @@ Options:
 
   -namespace=<namespace>
     The login's namespace, where the website runs. Defaults to
-    wow-forever-login.
+    SITE_LOGIN_NAMESPACE: your site's (SITE_DIR), else site.defaults.env's.
 `)
 }
 
@@ -66,6 +67,13 @@ func (c *AuthenticatorCommand) Run(args []string) int {
 	}
 	if len(rest) != 1 {
 		return c.usage(cmdAuthenticator, "It takes one EMAIL.")
+	}
+	if opts.Namespace == "" {
+		namespace, err := c.loginNamespace()
+		if err != nil {
+			return c.fail("", err)
+		}
+		opts.Namespace = namespace
 	}
 	if f, ok := c.In.(*os.File); !ok || !isatty.IsTerminal(f.Fd()) {
 		return c.refuse("Run this in a terminal: it shows a secret key and asks for a code.")
@@ -88,6 +96,22 @@ func (c *AuthenticatorCommand) Run(args []string) int {
 		return c.fail("", err)
 	}
 	return 0
+}
+
+// loginNamespace is the site's SITE_LOGIN_NAMESPACE (SITE_DIR's site.env over site.defaults.env).
+func (c *AuthenticatorCommand) loginNamespace() (string, error) {
+	root, err := c.Root()
+	if err != nil {
+		return "", err
+	}
+	site, err := repo.SiteValues(root, repo.SiteDir(""))
+	if err != nil {
+		return "", err
+	}
+	if site["SITE_LOGIN_NAMESPACE"] == "" {
+		return "", errors.New("no SITE_LOGIN_NAMESPACE in site.env or site.defaults.env: give -namespace")
+	}
+	return site["SITE_LOGIN_NAMESPACE"], nil
 }
 
 // terminal asks and says on the terminal, as Python's input() and print() did.

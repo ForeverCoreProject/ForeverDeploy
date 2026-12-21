@@ -334,18 +334,20 @@ async fn ruleset_plan(app: AppHandle, state: State<'_, App>, wish: editor::Wish)
     editor::plan(&state.repo(), &state.context(), &wish).await
 }
 
-/// Opens the pull request in the browser too.
-async fn proposed(url: Result<String>) -> Result<String> {
-    let url = url?;
-    let _ = run::output("open", &[&url], None).await;
-    Ok(url)
+/// Opens the pull requests (one address a line) in the browser too.
+async fn proposed(urls: Result<String>) -> Result<String> {
+    let urls = urls?;
+    for url in urls.lines() {
+        let _ = run::output("open", &[url], None).await;
+    }
+    Ok(urls)
 }
 
 #[tauri::command]
 async fn ruleset_add(app: AppHandle, state: State<'_, App>, wish: editor::Wish) -> Result<String> {
     admin(&app, To::Change).await?;
     let _one = state.deploying.lock().await;
-    proposed(editor::add(&state.repo(), &wish).await).await
+    proposed(editor::add(&wish).await).await
 }
 
 #[tauri::command]
@@ -355,7 +357,7 @@ async fn ruleset_remove(app: AppHandle, state: State<'_, App>, realm: String, ty
         return Err(format!("Type {realm} to remove it."));
     }
     let _one = state.deploying.lock().await;
-    proposed(editor::remove(&state.repo(), &realm).await).await
+    proposed(editor::remove(&realm).await).await
 }
 
 /// The checkout, with what keeps it from changing this cluster.

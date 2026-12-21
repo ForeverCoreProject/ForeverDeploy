@@ -1,11 +1,15 @@
 //! Versions: what origin/main pins, what is released, and a pull request that moves one to the other. Going back to an
 //! older release is the same change. Nothing is deployed here.
+//!
+//! A realm's versions are the site's (`realms/<group>/<ruleset>/versions.env` in the site repo, README "Your realms"):
+//! moving them is a pull request on the site repo, with its gitops/ written again (editor::propose_site). The login's
+//! (`flavors/*/versions.env`), the website's and the launcher's are this repo's, and a pull request here.
 
 use crate::site::{parse_env, Result};
 use crate::{editor, run};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 const CORE: &str = "ForeverCore";
 const LAUNCHER: &str = "ForeverLauncher";
@@ -26,6 +30,13 @@ pub struct Part {
     /// The images a release of it needs in the registry.
     #[serde(skip)]
     images: Vec<String>,
+}
+
+impl Part {
+    /// Its file is the site repo's: a realm's versions.env.
+    fn in_site(&self) -> bool {
+        self.file.starts_with("realms/")
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -75,15 +86,26 @@ fn parts(files: &[&str], read: impl Fn(&str) -> String) -> Vec<Part> {
     found
 }
 
-/// What origin/main pins, whatever the checkout is at: that is what a pull request changes.
-async fn pinned(repo: &Path) -> Result<Vec<Part>> {
+/// The files under `paths` that origin/main of `repo` has, with their text.
+async fn at_origin(repo: &Path, paths: &[&str], texts: &mut BTreeMap<String, String>) -> Result<()> {
     run::output("git", &["fetch", "--quiet", "origin", "main"], Some(repo)).await?;
-    let all = run::output("git", &["ls-tree", "-r", "--name-only", "origin/main", "--", "versions.env", "flavors", "realms"], Some(repo)).await?;
-    let files: Vec<&str> = all.lines().filter(|f| f.ends_with("versions.env") || f.ends_with("/realm.env")).collect();
-    let mut texts = BTreeMap::new();
-    for file in &files {
+    let args = [&["ls-tree", "-r", "--name-only", "origin/main", "--"][..], paths].concat();
+    let all = run::output("git", &args, Some(repo)).await?;
+    for file in all.lines().filter(|f| f.ends_with("versions.env") || f.ends_with("/realm.env")) {
         texts.insert(file.to_string(), run::output("git", &["show", &format!("origin/main:{file}")], Some(repo)).await?);
     }
+    Ok(())
+}
+
+/// What origin/main pins, whatever the checkouts are at: that is what a pull request changes. The realms are the site
+/// repo's (none when the site is not a git repository); this repo's realms/ is only an example.
+async fn pinned(repo: &Path, site: Option<&Path>) -> Result<Vec<Part>> {
+    let mut texts = BTreeMap::new();
+    at_origin(repo, &["versions.env", "flavors"], &mut texts).await?;
+    if let Some(site) = site {
+        at_origin(site, &["realms"], &mut texts).await?;
+    }
+    let files: Vec<&str> = texts.keys().map(String::as_str).collect();
     Ok(parts(&files, |f| texts.get(f).cloned().unwrap_or_default()))
 }
 
@@ -146,7 +168,12 @@ async fn releases(source: &str) -> Result<Vec<Release>> {
 }
 
 pub async fn versions(repo: &Path) -> Result<Versions> {
-    let (parts, core, launcher) = tokio::join!(pinned(repo), releases(CORE), releases(LAUNCHER));
+    let site = editor::site_repo().ok();
+    in_repos(repo, site.as_deref()).await
+}
+
+async fn in_repos(repo: &Path, site: Option<&Path>) -> Result<Versions> {
+    let (parts, core, launcher) = tokio::join!(pinned(repo, site), releases(CORE), releases(LAUNCHER));
     Ok(Versions { parts: parts?, releases: BTreeMap::from([(CORE, core?), (LAUNCHER, launcher?)]) })
 }
 
@@ -197,7 +224,7 @@ async fn built(image: &str, tag: &str) -> Result<()> {
     }
 }
 
-fn describe(moves: &[Move]) -> (String, String) {
+fn describe(moves: &[&Move]) -> (String, String) {
     let mut by_tag = BTreeMap::<&str, Vec<&str>>::new();
     for m in moves {
         by_tag.entry(&m.tag).or_default().push(&m.part.title);
@@ -210,32 +237,68 @@ fn describe(moves: &[Move]) -> (String, String) {
     if moves.iter().any(|m| m.back && m.part.source == CORE) {
         body += "\nGoing back does not undo what the newer server changed in the databases.\n";
     }
-    body += "\nThis deploys nothing. After the merge: update the checkout, look at each target's changes on Deploy, and apply them.";
+    let site = moves.iter().any(|m| m.part.in_site());
+    body += if site {
+        "\nThe realm list is your site's, and this repo's gitops/ is written again from it. This deploys nothing. After \
+         the merge: pull this repo where your site is, look at each realm's changes on Deploy, and apply them."
+    } else {
+        "\nThis deploys nothing. After the merge: update the checkout, look at each target's changes on Deploy, and apply them."
+    };
     if moves.iter().any(|m| m.part.id.starts_with("world:")) {
         body += " Applying a realm restarts its world server, which disconnects everyone on it.";
     }
     (format!("versions: {}", title.join("; ")), body)
 }
 
+/// Pins each move's file in the worktree `dir`.
+fn pin_all(dir: &Path, moves: &[&Move]) -> Result<()> {
+    for m in moves {
+        let file = dir.join(&m.part.file);
+        let text = std::fs::read_to_string(&file).map_err(|e| format!("{}: {e}", m.part.file))?;
+        std::fs::write(&file, pin(&text, m.part.keys, &m.tag)?).map_err(|e| format!("{}: {e}", m.part.file))?;
+    }
+    Ok(())
+}
+
+/// Opens the pull requests that move the versions: one on the site repo for the realms', one here for the rest. Returns
+/// their addresses, one a line.
 pub async fn propose(repo: &Path, wishes: &BTreeMap<String, String>) -> Result<String> {
-    let moves = moves(&versions(repo).await?, wishes)?;
-    let mut images: Vec<(&str, &str)> = moves.iter().flat_map(|m| m.part.images.iter().map(|i| (i.as_str(), m.tag.as_str()))).collect();
+    let site = editor::site_repo().ok();
+    propose_in(repo, site, wishes).await
+}
+
+async fn propose_in(repo: &Path, site: Option<PathBuf>, wishes: &BTreeMap<String, String>) -> Result<String> {
+    let all = moves(&in_repos(repo, site.as_deref()).await?, wishes)?;
+    let mut images: Vec<(&str, &str)> = all.iter().flat_map(|m| m.part.images.iter().map(|i| (i.as_str(), m.tag.as_str()))).collect();
     images.sort();
     images.dedup();
     for (image, tag) in images {
         built(image, tag).await?;
     }
-    let (title, body) = describe(&moves);
+    open(repo, site.as_deref(), &all).await
+}
+
+/// The pull requests themselves, the site's first.
+async fn open(repo: &Path, site: Option<&Path>, all: &[Move]) -> Result<String> {
+    let (realms, rest): (Vec<&Move>, Vec<&Move>) = all.iter().partition(|m| m.part.in_site());
     let time = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
-    editor::propose(repo, &format!("versions-{time}"), &title, &body, async |dir: &Path| {
-        for m in &moves {
-            let file = dir.join(&m.part.file);
-            let text = std::fs::read_to_string(&file).map_err(|e| format!("{}: {e}", m.part.file))?;
-            std::fs::write(&file, pin(&text, m.part.keys, &m.tag)?).map_err(|e| format!("{}: {e}", m.part.file))?;
+    let branch = format!("versions-{time}");
+    let mut opened = Vec::new();
+    if !realms.is_empty() {
+        let site = site.ok_or("A realm's versions are in your site repo, and SITE_DIR is not one.")?;
+        let (title, body) = describe(&realms);
+        opened.push(editor::propose_site(site, &branch, &title, &body, async |dir: &Path, _: &Path| pin_all(dir, &realms)).await?);
+    }
+    if !rest.is_empty() {
+        let (title, body) = describe(&rest);
+        let made = editor::propose(repo, &branch, &title, &body, async |dir: &Path| pin_all(dir, &rest)).await;
+        match made {
+            Ok(url) => opened.push(url),
+            Err(e) if !opened.is_empty() => return Err(format!("{e}\nThe realms' pull request is open: {}", opened[0])),
+            Err(e) => return Err(e),
         }
-        Ok(())
-    })
-    .await
+    }
+    Ok(opened.join("\n"))
 }
 
 #[cfg(test)]
@@ -297,10 +360,10 @@ mod tests {
 
     #[test]
     fn going_back_says_what_stays() {
-        let back = describe(&moves(&all(), &wish("world:live/pvp", "v0.1.0")).unwrap());
+        let back = describe(&refs(&moves(&all(), &wish("world:live/pvp", "v0.1.0")).unwrap()));
         assert_eq!(back.0, "versions: Forever PvP v0.1.0");
         assert!(back.1.contains("does not undo") && back.1.contains("restarts"));
-        let web = describe(&moves(&all(), &wish("web", "v1.2.0")).unwrap());
+        let web = describe(&refs(&moves(&all(), &wish("web", "v1.2.0")).unwrap()));
         assert!(!web.1.contains("does not undo") && !web.1.contains("restarts"));
     }
 
@@ -340,19 +403,53 @@ mod tests {
         assert!(!built("no-such-repository", "v1").await.unwrap_err().contains("is not in the registry"));
     }
 
-    /// With opens_pull_requests' scratch clone and gh (editor.rs), which passes `gh api` on to the real one.
+    fn refs(moves: &[Move]) -> Vec<&Move> {
+        moves.iter().collect()
+    }
+
+    /// A realm's versions move on the site repo, with its gitops/ written again at the ForeverDeploy it vendors; the
+    /// website's on this repo. gh cannot open a pull request on a bare repository, so the pushed branches are checked.
     #[tokio::test]
-    #[ignore]
-    async fn opens_a_version_pull_request() {
-        let repo = std::path::PathBuf::from(std::env::var("REALM_EDITOR_REPO").unwrap());
-        let git = async |args: &[&str]| run::output("git", args, Some(&repo)).await.unwrap();
-        assert!(!git(&["remote", "get-url", "origin"]).await.contains("github.com"), "never a real origin");
-        let v = versions(&repo).await.unwrap();
-        let older = |p: &Part| v.releases[p.source][1].tag.clone();
-        let wishes = v.parts.iter().map(|p| (p.id.clone(), older(p))).collect();
-        println!("{}", propose(&repo, &wishes).await.unwrap());
-        let branch = git(&["branch", "-r", "--list", "origin/versions-*", "--format=%(refname:short)"]).await;
-        println!("{}", git(&["log", "-1", "--format=%s%n%b", "-p", "-U0", branch.trim()]).await);
-        assert_eq!(git(&["worktree", "list"]).await.lines().count(), 1);
+    async fn each_version_in_its_own_repo() {
+        use editor::tests::{pushed, repo_with, site_with_standin};
+        let dir = tempfile::tempdir().unwrap();
+        let (site, vendored) = site_with_standin(dir.path()).await;
+        let deploy = repo_with(dir.path(), "checkout", &[("versions.env", files()["versions.env"])]).await;
+        let mut v = all();
+        // the realm in the stand-in site
+        v.parts[0].file = "realms/live/normal/versions.env".into();
+        let realm = moves(&v, &wish("world:live/pvp", "v0.3.0")).unwrap();
+        assert!(realm[0].part.in_site());
+        let said = open(&deploy, Some(&site), &realm).await.unwrap_err();
+        assert!(said.starts_with("gh pr failed") || said.starts_with("gh:"), "{said}");
+        let site_git = dir.path().join("site.git");
+        let branch = run::output("git", &["branch", "--list", "versions-*", "--format=%(refname:short)"], Some(&site_git)).await.unwrap();
+        let branch = branch.trim();
+        let text = run::output("git", &["show", &format!("{branch}:realms/live/normal/versions.env")], Some(&site_git)).await.unwrap();
+        assert_eq!(text, "WORLDSERVER_TAG=v0.3.0\nWORLDSERVER_INIT_TAG=v0.3.0\nBOT_BRIDGE_TAG=v0.3.0\n");
+        let written = run::output("git", &["show", &format!("{branch}:gitops/bases/written")], Some(&site_git)).await.unwrap();
+        assert_eq!(written.trim(), vendored);
+        assert!(pushed(dir.path(), "checkout", branch).await.is_empty(), "nothing on this repo for a realm");
+
+        let web = moves(&v, &wish("web", "v1.2.0")).unwrap();
+        let said = open(&deploy, None, &web).await.unwrap_err();
+        assert!(said.starts_with("gh pr failed") || said.starts_with("gh:"), "{said}");
+        let origin = dir.path().join("checkout.git");
+        let branch = run::output("git", &["branch", "--list", "versions-*", "--format=%(refname:short)"], Some(&origin)).await.unwrap();
+        let text = run::output("git", &["show", &format!("{}:versions.env", branch.trim())], Some(&origin)).await.unwrap();
+        assert!(text.contains("\nWEB_TAG=v1.2.0\n"), "{text}");
+        for repo in [&site, &deploy] {
+            assert_eq!(run::output("git", &["worktree", "list"], Some(repo)).await.unwrap().lines().count(), 1);
+        }
+    }
+
+    /// Without a site repo, a realm's versions are refused rather than changed here.
+    #[tokio::test]
+    async fn a_realm_needs_the_site() {
+        let dir = tempfile::tempdir().unwrap();
+        let moves = moves(&all(), &wish("world:live/pvp", "v0.3.0")).unwrap();
+        let said = open(dir.path(), None, &moves).await.unwrap_err();
+        assert!(said.contains("site repo"), "{said}");
+        assert_eq!(refs(&moves).len(), 1);
     }
 }
