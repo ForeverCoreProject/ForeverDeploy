@@ -161,10 +161,18 @@ func TestARefusalIsOneSentenceOnStderr(t *testing.T) {
 	}
 }
 
-// Without a site's realm list, the realm command refuses to change this repo's example.
+// Without a site's realm list, the realm command refuses to change this repo's example. It runs in a copy of the
+// checkout's example, so a broken refusal changes the copy, never this repo.
 func TestWithoutASiteTheRealmCommandRefuses(t *testing.T) {
-	root, err := filepath.Abs("..")
+	root := t.TempDir()
+	if err := os.CopyFS(filepath.Join(root, "realms"), os.DirFS(filepath.Join("..", "realms"))); err != nil {
+		t.Fatal(err)
+	}
+	defaults, err := os.ReadFile(filepath.Join("..", "site.defaults.env"))
 	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "site.defaults.env"), defaults, 0o644); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("SITE_DIR", "")
