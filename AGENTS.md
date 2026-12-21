@@ -51,7 +51,7 @@ README.md has the layout and the everyday commands; this file is the rules for c
 | an upstream flavor's image (`trinitycore-<flavor>`: world server, its bnetserver or authserver) | blairham/ForeverCore (`docker/upstream/`, workflow "Upstream images", TrinityCore at the commit `docker/upstream/flavors/<flavor>.env` pins) | `flavors/<flavor>/versions.env` and its realms' `versions.env` |
 | website image | ForeverCoreProject/ForeverLauncher (`web-image.yml`, `forever-web:vX.Y.Z` on each release) | `WEB_TAG`, and the `k8s/web` remote ref (move together, both `vX.Y.Z`) |
 | desktop launcher | ForeverCoreProject/ForeverLauncher (release-please) | `LAUNCHER_TAG` |
-| addons | ForeverGMPanel, Passport, ForeverBinds, Sellswords, ForeverAddons | `website/sources.json` `"tag"` |
+| addons | ForeverGMPanel, Passport, ForeverBinds, Sellswords, ForeverBotsAddon, ForeverBotsPanel, ForeverDots, ForeverCombatNameplates | `website/sources.json` `"tag"` |
 
 ## Commits and PRs
 

@@ -3,8 +3,8 @@
   {"repo": "ForeverCoreProject/Passport", "tag": "v0.0.1", "tags": ["Utility"], "featured": true},
   {"repo": "ForeverCoreProject/ForeverBinds", "tag": "v0.0.0", "tags": ["Utility"], "featured": true},
   {"repo": "ForeverCoreProject/Sellswords", "tag": "v0.0.0", "tags": ["Bots", "Map"], "featured": true},
-  {"repo": "blairham/ForeverAddons", "asset": "ForeverBots-", "tag": "v0.0.0", "tags": ["Bots"], "featured": true},
-  {"repo": "blairham/ForeverAddons", "asset": "ForeverBotsPanel-", "tag": "v0.0.0", "tags": ["Bots"]},
-  {"repo": "blairham/ForeverAddons", "asset": "ForeverDots-", "tag": "v0.0.0", "tags": ["Combat"]},
-  {"repo": "blairham/ForeverAddons", "asset": "ForeverCombatNameplates-", "tag": "v0.0.0", "tags": ["Combat"]}
+  {"repo": "ForeverCoreProject/ForeverBotsAddon", "tag": "v0.0.0", "tags": ["Bots"], "featured": true},
+  {"repo": "ForeverCoreProject/ForeverBotsPanel", "tag": "v0.0.0", "tags": ["Bots"]},
+  {"repo": "ForeverCoreProject/ForeverDots", "tag": "v0.0.0", "tags": ["Combat"]},
+  {"repo": "ForeverCoreProject/ForeverCombatNameplates", "tag": "v0.0.0", "tags": ["Combat"]}
 ]
