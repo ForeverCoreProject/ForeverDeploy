@@ -5,7 +5,7 @@
 # - eks: the remote cluster, in a namespace of its own (the kustomize realms keep theirs). make kc-dry-run; kc-up
 #   refuses it: moving the remote deployment from kustomize to compose is not decided (README, "kind-compose"). Its
 #   load balancer is a new one, never the live login's or a realm group's, so even a mistaken up takes no address.
-# - local: everything on this machine's kind cluster when there is no remote deployment (local/kind-eks.yml, built by
+# - local: everything on this machine's kind cluster when there is no remote deployment (local/kind-aws.yml, built by
 #   kind-aws, which adds the kind-forever context): the same node groups, gp3, the RDS endpoint name, the data bucket
 #   and its Pod Identity association, and the NLB class, served by local stand-ins. make local-up.
 name: forever

@@ -29,7 +29,7 @@
 #   make kargo-login     the kargo CLI for this cluster (tools/bin/kargo, config in .kargo/), logged in as the Kargo admin
 #   make kargo-stop      close its port-forward to kargo-api
 #   make app             Forever Control (app/): realms, deploys and accounts in a window, for server administrators
-#   make local-up        everything (login, live, PTR) on an EKS-shaped kind cluster on this machine (local/kind-eks.yml)
+#   make local-up        everything (login, live, PTR) on an EKS-shaped kind cluster on this machine (local/kind-aws.yml)
 #                        KC_PROJECT=ltr: the LTR there instead, beside a remote deployment
 
 SHELL        := /bin/bash
@@ -406,7 +406,7 @@ KC_DOCKER   = docker compose --project-directory compose -p $(KC_NAME) $(KC_ENV)
               $(foreach p,$(KC_PROFILE_LIST),--profile $(p))
 
 .PHONY: kc-render kc-config kc-up kc-down kc-ps local-up local-login local-down local-delete local-cluster local-images \
-        local-objects local-data local-db local-web local-model kind-eks-version
+        local-objects local-data local-db local-web local-model kind-aws-version
 
 # build/<kind-compose file> and build/env/: the project's targets, its realms' settings and the image tags, with your
 # site's values filled in. A realm's image tags become <GROUP>_<RULESET>_WORLDSERVER_TAG and _BOT_BRIDGE_TAG
@@ -438,7 +438,7 @@ kc-down: kc-render
 kc-ps: kc-render
 	$(KC) ps
 
-# --- local: the forever EKS cluster's shape on this machine (local/kind-eks.yml, built by kind-eks) ------------------
+# --- local: the forever EKS cluster's shape on this machine (local/kind-aws.yml, built by kind-aws) ------------------
 #   make local-up                  everything, for when there is no remote deployment: the login, live and the PTR
 #   make local-up KC_PROJECT=ltr   the LTR, beside a remote deployment: its own login and its three realms
 #                                  Each: cluster, images, objects, game data, databases, the project through kind-compose,
@@ -450,10 +450,10 @@ kc-ps: kc-render
 #                                  127.0.0.1 and share the RDS stand-in's databases: run one at a time (local-down first).
 #   make local-down                the project's services (the cluster, its databases and data stay)
 #   make local-delete              the whole cluster (and its kind-forever context)
-# kind-eks itself: brew install blairham/tap/kind-eks (or KIND_EKS=<path> for a checkout's build), 0.2.0 or later for
-# its ECR and ALB stand-ins (kind-eks-version checks)
-KIND_EKS       ?= kind-eks
-KE              = $(KIND_EKS) -c build/kind-eks.yml
+# kind-aws itself: brew install blairham/tap/kind-aws (or KIND_AWS=<path> for a checkout's build), 0.2.0 or later for
+# its ECR and ALB stand-ins (kind-aws-version checks)
+KIND_AWS       ?= kind-aws
+KE              = $(KIND_AWS) -c build/kind-aws.yml
 LOCAL_KUBECTL   = kubectl --context kind-forever -n $(KC_NS)
 # the remote cluster, read-only from here: the login's certificates are copied from it
 REMOTE_CONTEXT ?= forever
@@ -466,7 +466,7 @@ LOCAL_WEB_IMAGE = $(LOCAL_WEB_RENDER) | yq 'select(.kind == "Deployment") | .spe
 LOCAL_WEB_PORT ?= 8088
 LOCAL_WEB_NAME ?= $(if $(filter ltr,$(KC_PROJECT)),Forever LTR,Forever (local))
 # A second port for the login API (the launcher's login). The game Service publishes it on 8081, which another tool on
-# this machine may already hold (kind-eks cannot tell: blairham/kind-eks#11). From #20.
+# this machine may already hold (kind-aws cannot tell: blairham/kind-aws#11). From #20.
 LOCAL_LOGIN_PORT ?= 18081
 LOCAL_ENV_JSON  = grep -E '^[A-Z_]+=' local/local.env | jq -R 'capture("^(?<k>[A-Z_]+)=(?<v>.*)$$") | {(.k): .v}' | jq -s add
 # the project's first realm: the login's and the website's settings
@@ -483,9 +483,9 @@ LOCAL_WEB_ENV   = SOAP_URL=http://$(LOCAL_WORLD):7878/ WORLD_HOST=$(LOCAL_WORLD)
 LOCAL_WEB_YQ    = $(foreach e,$(LOCAL_WEB_ENV),| yq '(select(.kind == "Deployment") | .spec.template.spec.containers[0].env[] | select(.name == "$(firstword $(subst =, ,$(e)))") | .value) = "$(patsubst $(firstword $(subst =, ,$(e)))=%,%,$(e))"')
 
 # Rebuilt every time: LOCAL_WEB_PORT is a make variable, which no file's date records
-.PHONY: build/kind-eks.yml
-build/kind-eks.yml: local/kind-eks.yml build/site.sed
-	@$(SUBST) local/kind-eks.yml | sed 's/LOCAL_WEB_PORT/$(LOCAL_WEB_PORT)/' | $(NO_TOKENS) > $@
+.PHONY: build/kind-aws.yml
+build/kind-aws.yml: local/kind-aws.yml build/site.sed
+	@$(SUBST) local/kind-aws.yml | sed 's/LOCAL_WEB_PORT/$(LOCAL_WEB_PORT)/' | $(NO_TOKENS) > $@
 
 local-up: local-cluster local-images local-objects local-data local-db
 	$(MAKE) --no-print-directory kc-up KC_TARGET=local KC_PROJECT=$(KC_PROJECT)
@@ -495,11 +495,11 @@ local-up: local-cluster local-images local-objects local-data local-db
 local-down:
 	$(MAKE) --no-print-directory kc-down KC_TARGET=local KC_PROJECT=$(KC_PROJECT)
 
-local-delete: build/kind-eks.yml
+local-delete: build/kind-aws.yml
 	$(KE) delete
 
 # The website of the project's login, as on EKS (k8s/web: ForeverLauncher's manifests at WEB_TAG), its ALB Ingress
-# included: kind-eks's ALB stand-in serves it on 127.0.0.1:$(LOCAL_WEB_PORT) (local/kind-eks.yml). Its forever-env is
+# included: kind-aws's ALB stand-in serves it on 127.0.0.1:$(LOCAL_WEB_PORT) (local/kind-aws.yml). Its forever-env is
 # the project's first realm's (k8s/realms/<realm> renders it from flavor.env and realm.env) with local/local.env's
 # values over it, named forever-env as the website reads it (the LTR's realms carry a -<ruleset> suffix); its SOAP
 # password comes from secrets.env.
@@ -520,7 +520,7 @@ local-web: build/site.sed
 	@echo "website on http://localhost:$(LOCAL_WEB_PORT)"
 
 # The login API also on 127.0.0.1:$(LOCAL_LOGIN_PORT), for a machine where another tool holds 8081: a second load
-# balancer Service to the same pods, as kind-eks publishes each Service's port on this machine.
+# balancer Service to the same pods, as kind-aws publishes each Service's port on this machine.
 local-login:
 	@printf '%s\n' 'apiVersion: v1' 'kind: Service' 'metadata: { name: login-local }' 'spec:' \
 	  '  type: LoadBalancer' '  loadBalancerClass: service.k8s.aws/nlb' \
@@ -540,25 +540,25 @@ local-model:
 
 # The cluster and its stand-ins (RDS, S3, Pod Identity, the NLB class, the gpu node group, metrics-server). RDS's
 # master password is secrets.env's, as on AWS.
-local-cluster: kind-eks-version build/kind-eks.yml
+local-cluster: kind-aws-version build/kind-aws.yml
 	@set -a; . $(SECRETS); set +a; $(KE) create
 
-# kind-eks before 0.2.0 has no alb: section (and before 0.1.0 no ecr:); it would stop at "unknown field" instead of
+# kind-aws before 0.2.0 has no alb: section (and before 0.1.0 no ecr:); it would stop at "unknown field" instead of
 # saying so. trust came with the ALB stand-in, so it tells them apart.
-kind-eks-version:
-	@$(KIND_EKS) trust -h >/dev/null 2>&1 || \
-	  { echo "$(KIND_EKS) has no ALB stand-in; local/kind-eks.yml needs 0.2.0 or later: brew upgrade kind-eks" >&2; exit 1; }
+kind-aws-version:
+	@$(KIND_AWS) trust -h >/dev/null 2>&1 || \
+	  { echo "$(KIND_AWS) has no ALB stand-in; local/kind-aws.yml needs 0.2.0 or later: brew upgrade kind-aws" >&2; exit 1; }
 
-# The images the project runs, put into kind-eks's ECR stand-in under their ECR names, from which every node pulls
+# The images the project runs, put into kind-aws's ECR stand-in under their ECR names, from which every node pulls
 # them as it would from ECR. One in ECR is copied registry to registry (needs AWS_PROFILE), not pulled into docker
-# and `kind-eks push`ed: that push runs `docker save --platform`, which docker's containerd image store refuses for an
+# and `kind-aws push`ed: that push runs `docker save --platform`, which docker's containerd image store refuses for an
 # image whose layers a pull found already on disk (#60), and it costs a multi-GB pull. One only in docker (a branch's
-# build, LOCAL_SERVER_TAG / LOCAL_WEB_TAG) is `kind-eks push`ed from there. The stand-in listens on 127.0.0.1 at the
-# ecr: section's port (kind-eks's default 5001); an image already there is not copied again.
-local-images: kind-eks-version kc-render build/kind-eks.yml
+# build, LOCAL_SERVER_TAG / LOCAL_WEB_TAG) is `kind-aws push`ed from there. The stand-in listens on 127.0.0.1 at the
+# ecr: section's port (kind-aws's default 5001); an image already there is not copied again.
+local-images: kind-aws-version kc-render build/kind-aws.yml
 	@imgs=$$( { $(KC_DOCKER) config --images; $(LOCAL_WEB_IMAGE); } | grep '^$(SITE_REGISTRY)/' | sort -u); \
 	[ -n "$$imgs" ] || { echo "no $(SITE_REGISTRY) images in the compose files" >&2; exit 1; }; \
-	port=$$(yq '.ecr.port // 5001' build/kind-eks.yml); \
+	port=$$(yq '.ecr.port // 5001' build/kind-aws.yml); \
 	aws ecr get-login-password | docker login --username AWS --password-stdin $(SITE_REGISTRY) >/dev/null || exit 1; \
 	local=; \
 	for i in $$imgs; do \
@@ -572,7 +572,7 @@ local-images: kind-eks-version kc-render build/kind-eks.yml
 	[ -z "$$local" ] || $(KE) push $$local
 
 # The objects the compose files take as given: the project's namespace, the game-data-sync service account (Pod
-# Identity, local/kind-eks.yml), the login's certificates copied from the remote cluster's forever-certs Secret
+# Identity, local/kind-aws.yml), the login's certificates copied from the remote cluster's forever-certs Secret
 # (read-only there), and the Secrets k8s/jobs/rds-init.yaml reads, from secrets.env.
 local-objects: build/site.sed
 	@kubectl --context kind-forever create namespace $(KC_NS) --dry-run=client -o yaml | kubectl --context kind-forever apply -f - >/dev/null
@@ -589,7 +589,7 @@ local-objects: build/site.sed
 
 # The game data: downloaded once from the real bucket (read-only) into build/game-data, then put in the local bucket
 # of the same name, which game-data-sync copies from with its Pod Identity credentials, as on EKS.
-local-data: build/kind-eks.yml
+local-data: build/kind-aws.yml
 	@mkdir -p build/game-data
 	aws s3 sync "s3://$(SITE_DATA_BUCKET)/data/" build/game-data/ --only-show-errors
 	$(KE) s3 sync build/game-data "s3://$(SITE_DATA_BUCKET)/data"
