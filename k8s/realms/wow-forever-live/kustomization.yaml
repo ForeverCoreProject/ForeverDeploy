@@ -1,4 +1,4 @@
-# Written by tools/realms.py from realms/: change the realm there and run `make realms`.
+# Written by `forever realms` from realms/: change the realm there and run `make realms`.
 # Realm group wow-forever-live: its namespace and what its realms share: the game data volume and its sync Job, the game
 # NLB with one world port per realm, and the website's rights here. Each realm is a kustomization below it
 # (wow-forever-live/<ruleset>). Render and apply through the Makefile: make realm-diff REALM=wow-forever-live, make apply.

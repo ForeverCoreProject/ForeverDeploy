@@ -123,15 +123,17 @@ FORCE:
 # Argo CD and Kargo (README, "Deploying with Argo CD and Kargo"): SITE_DIR must be your private site repo. GITOPS_REF: the
 # commit of this repo it deploys (pushed; default origin/main).
 GITOPS_REF ?= origin/main
+# This checkout's own tools (cmd/forever; docs/cli.md has every command)
+FOREVER := go run ./cmd/forever
 .PHONY: gitops gitops-check
 gitops: realms-check
 	@git fetch -q origin
-	@python3 tools/gitops.py write --site $(SITE_DIR) --ref $(GITOPS_REF)
-	@python3 tools/gitops.py check --site $(SITE_DIR)
+	@$(FOREVER) gitops write --site $(SITE_DIR) --ref $(GITOPS_REF)
+	@$(FOREVER) gitops check --site $(SITE_DIR)
 	@git -C $(SITE_DIR) status --short gitops .gitmodules
 
 gitops-check:
-	@python3 tools/gitops.py check --site $(SITE_DIR)
+	@$(FOREVER) gitops check --site $(SITE_DIR)
 
 # The kargo CLI keeps one login, in ~/.config/kargo; tools/bin/kargo gives this cluster's its own under .kargo/ and opens
 # the port-forward to kargo-api. The admin password is terraform's output, read here and never printed or stored.
@@ -206,14 +208,14 @@ no-old-layout:
 	  [ -z "$$old" ] || { echo "$(CONTEXT) still runs the old layout ($$old in the namespace forever): move it before applying this one" >&2; exit 1; }
 
 # --- realms ----------------------------------------------------------------------------------------------------------
-# k8s/realms/ is written from realms/ (tools/realms.py): `make realms` after changing a realm's directory, WORLD_PORT,
-# REALM_NAME or REALM_ID by hand (tools/realm.py add and remove run it). Every render, diff and apply checks it first,
-# so a stale kustomization never reaches the cluster.
+# k8s/realms/ is written from realms/ (`forever realms`): `make realms` after changing a realm's directory, WORLD_PORT,
+# REALM_NAME or REALM_ID by hand (`forever realm add` and `remove` run it). Every render, diff and apply checks it
+# first, so a stale kustomization never reaches the cluster.
 .PHONY: realms realms-check
 realms:
-	@python3 tools/realms.py write && git status --short k8s/realms
+	@$(FOREVER) realms write && git status --short k8s/realms
 realms-check:
-	@python3 tools/realms.py check >/dev/null || { python3 tools/realms.py check >&2; echo "k8s/realms/ does not match realms/: make realms" >&2; exit 1; }
+	@$(FOREVER) realms check >/dev/null 2>&1 || { $(FOREVER) realms check >&2; echo "k8s/realms/ does not match realms/: make realms" >&2; exit 1; }
 
 realm-diff: realms-check build/site.sed
 	@$(if $(filter $(REALM_GROUP),$(foreach r,$(REALMS),$(firstword $(subst /, ,$(r))))),:,echo "realm $(REALM) is not one of $(CONTEXT)'s ($(REALMS)): the LTR (CLUSTER=local) is kind-forever's alone" >&2; exit 1)
@@ -288,11 +290,11 @@ login-apply: no-old-layout build/site.sed
 	@[ -n "$${CONFIRMED:-}" ] || { $(MAKE) --no-print-directory login-diff; read -r -p "Apply the login's shared parts? [y/N] " a; [ "$$a" = y ]; }
 	@$(LOGIN_RENDER) | $(KUBECTL) apply -f -
 
-# An authenticator on an administrator's account, which the admin page requires (tools/authenticator.py). Asks first.
+# An authenticator on an administrator's account, which the admin page requires (`forever authenticator`). Asks first.
 .PHONY: authenticator
 authenticator:
 	@[ -n "$(EMAIL)" ] || { echo "usage: make authenticator EMAIL=<account e-mail>"; exit 1; }
-	@python3 tools/authenticator.py --context "$(CONTEXT)" --namespace "$(NAMESPACE)" "$(EMAIL)"
+	@$(FOREVER) authenticator --context "$(CONTEXT)" --namespace "$(NAMESPACE)" "$(EMAIL)"
 
 # --- the bots' chat model -------------------------------------------------------------------------------------------
 # bot-chat in its own namespace, shared by every realm (k8s/bots). Applying it restarts no realm.
@@ -630,8 +632,13 @@ app-build: app-shared
 app-dev: app-shared app-ca
 	cd app && FOREVER_DEPLOY_DIR="$(DEPLOY_DIR)" $(TAURI) dev
 app-test: app-shared
-	python3 -B -m unittest discover tools
+	go test ./...
 	cd app/src-tauri && cargo test
+
+# docs/cli.md, from the commands' own help (a test fails while it is out of date)
+.PHONY: docs
+docs:
+	UPDATE_CLI_REFERENCE=1 go test ./command -run TestCLIReferenceIsCurrent -count=1
 
 app-shared:
 	@rm -rf build/launcher app/ui/shared app/src-tauri/icons && mkdir -p build/launcher app/ui/shared

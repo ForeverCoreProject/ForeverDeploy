@@ -89,15 +89,17 @@ services:
     command:
       - |
         set -e
-        model="$$(python3 - "$$BOT_BRIDGE_MODEL" <<'PY'
-        import json, sys
-        name, _, tag = sys.argv[1].partition(":")
-        root = "/models/models"
-        with open(f"{root}/manifests/registry.ollama.ai/library/{name}/{tag or 'latest'}") as f:
-            layer = next(l for l in json.load(f)["layers"] if l["mediaType"] == "application/vnd.ollama.image.model")
-        print(f"{root}/blobs/" + layer["digest"].replace(":", "-"))
-        PY
-        )"
+        # BOT_BRIDGE_MODEL's blob in Ollama's store: the digest of its manifest's model layer. POSIX tools only: the
+        # image is not ours, and nothing says it has a JSON reader. Each "{...}" of the manifest goes on a line of its own.
+        root=/models/models
+        name="$${BOT_BRIDGE_MODEL%%:*}"
+        tag="$${BOT_BRIDGE_MODEL#"$$name"}"
+        tag="$${tag#:}"
+        manifest="$$root/manifests/registry.ollama.ai/library/$$name/$${tag:-latest}"
+        digest="$$(tr -d '\r\n' < "$$manifest" | tr '{}' '\n\n' | grep '"mediaType" *: *"application/vnd.ollama.image.model"' |
+          sed -n 's/.*"digest" *: *"\([^"]*\)".*/\1/p' | head -n 1)"
+        [ -n "$$digest" ] || { echo "no model layer in $$manifest" >&2; exit 1; }
+        model="$$root/blobs/$$(printf '%s' "$$digest" | tr : -)"
         exec llama-server -m "$$model" -ngl 99 -c 4096 --parallel 1 --host 0.0.0.0 --port 8080 --jinja
     environment:
       BOT_BRIDGE_MODEL: ${BOT_BRIDGE_MODEL:-gemma4:12b}

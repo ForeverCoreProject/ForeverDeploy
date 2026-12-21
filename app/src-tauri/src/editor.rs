@@ -1,13 +1,15 @@
-//! Adding and removing rulesets: the repo's own tools/realm.py. A change to the repo is made in a worktree of its own
-//! at origin/main and ends as a pull request; nobody's checkout is touched, and nothing is deployed. versions.rs opens its
-//! pull requests the same way.
+//! Adding and removing rulesets: the repo's own `forever realm` (cmd/forever). A change to the repo is made in a worktree
+//! of its own at origin/main and ends as a pull request; nobody's checkout is touched, and nothing is deployed. versions.rs
+//! opens its pull requests the same way.
 
 use crate::run;
 use crate::site::Result;
 use serde::Deserialize;
 use std::path::{Path, PathBuf};
 
-const SCRIPT: &str = "tools/realm.py";
+/// The command's package in a checkout, and where it is built to (build/ is ignored, so it never enters a pull request).
+const COMMAND: &str = "cmd/forever";
+const BINARY: &str = "build/forever";
 
 #[derive(Debug, Deserialize)]
 pub struct Wish {
@@ -42,13 +44,17 @@ async fn git(dir: &Path, args: &[&str]) -> Result<String> {
     run::output("git", args, Some(dir)).await
 }
 
+/// `forever realm <args>` in the checkout at `dir`: built there first, then run (not `go run`, which adds "exit status 1"
+/// to what the command says).
 async fn script(dir: &Path, args: &[String]) -> Result<String> {
-    if !dir.join(SCRIPT).is_file() {
-        return Err("This checkout has no tools/realm.py yet: update it first.".into());
+    if !dir.join(COMMAND).join("main.go").is_file() {
+        return Err("This checkout has no cmd/forever yet: update it first.".into());
     }
-    let args: Vec<&str> = std::iter::once(SCRIPT).chain(args.iter().map(String::as_str)).collect();
-    // what it refuses, it says in one sentence: without "python3 … failed" before it
-    run::output("python3", &args, Some(dir)).await.map_err(|e| e.split_once("failed: ").map(|(_, said)| said.to_string()).unwrap_or(e))
+    run::output("go", &["build", "-o", BINARY, &format!("./{COMMAND}")], Some(dir)).await?;
+    let binary = dir.join(BINARY).display().to_string();
+    let args: Vec<&str> = std::iter::once("realm").chain(args.iter().map(String::as_str)).collect();
+    // what it refuses, it says in one sentence: without "… realm failed" before it
+    run::output(&binary, &args, Some(dir)).await.map_err(|e| e.split_once("failed: ").map(|(_, said)| said.to_string()).unwrap_or(e))
 }
 
 /// A worktree of `repo` at origin/main, for one change.
@@ -85,7 +91,7 @@ pub async fn add(repo: &Path, wish: &Wish) -> Result<String> {
     let realm = wish.realm();
     let seen = if wish.open { "every player" } else { "administrators only" };
     let body = format!(
-        "Adds the ruleset `{realm}` (\"{}\", {}), seen by {seen}. Made by Forever Control with `tools/realm.py add`.\n\n\
+        "Adds the ruleset `{realm}` (\"{}\", {}), seen by {seen}. Made by Forever Control with `forever realm add`.\n\n\
          After the merge: update the checkout, create its databases (Realms), then deploy `{}` (its port) and `{realm}`.",
         wish.name, wish.kind, wish.group
     );
@@ -95,7 +101,7 @@ pub async fn add(repo: &Path, wish: &Wish) -> Result<String> {
 
 pub async fn remove(repo: &Path, realm: &str) -> Result<String> {
     let body = format!(
-        "Removes the ruleset `{realm}`. Made by Forever Control with `tools/realm.py remove`.\n\n\
+        "Removes the ruleset `{realm}`. Made by Forever Control with `forever realm remove`.\n\n\
          This stops nothing by itself. After the merge: update the checkout, deploy the group (its port closes), then delete \
          the realm from the cluster (Realms). Its databases, with the characters, stay."
     );
@@ -166,15 +172,21 @@ mod tests {
         assert_eq!(address("no"), None);
     }
 
-    /// With a bare repository as origin: a refused change leaves no worktree or branch and pushes nothing.
+    /// With a bare repository as origin: a refused change leaves no worktree or branch and pushes nothing. The checkout's
+    /// command is a stand-in that leaves a file behind, then refuses.
     #[tokio::test]
     async fn a_refused_change_leaves_nothing_behind() {
         let dir = tempfile::tempdir().unwrap();
         let (origin, repo) = (dir.path().join("origin"), dir.path().join("repo"));
         git(dir.path(), &["init", "-q", "--bare", "-b", "main", "origin"]).await.unwrap();
         git(dir.path(), &["clone", "-q", "origin", "repo"]).await.unwrap();
-        std::fs::create_dir_all(repo.join("tools")).unwrap();
-        std::fs::write(repo.join(SCRIPT), "import sys\nopen('realms', 'w').close()\nsys.exit('No room for it.')\n").unwrap();
+        std::fs::create_dir_all(repo.join(COMMAND)).unwrap();
+        std::fs::write(repo.join("go.mod"), "module example.com/standin\n\ngo 1.22\n").unwrap();
+        std::fs::write(
+            repo.join(COMMAND).join("main.go"),
+            "package main\n\nimport (\n\t\"fmt\"\n\t\"os\"\n)\n\nfunc main() {\n\t_ = os.WriteFile(\"realms\", nil, 0o644)\n\tfmt.Fprintln(os.Stderr, \"No room for it.\")\n\tos.Exit(1)\n}\n",
+        )
+        .unwrap();
         std::fs::write(repo.join(".gitignore"), "build/\n").unwrap();
         git(&repo, &["add", "-A"]).await.unwrap();
         let identity = ["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null"];

@@ -1,4 +1,4 @@
-# Written by tools/realms.py from realms/: change the realm there and run `make realms`.
+# Written by `forever realms` from realms/: change the realm there and run `make realms`.
 # Realm wow-forever-ptr/normal: "PTR", realm 80, world server world-normal in namespace wow-forever-ptr, world port 8095.
 # Settings: flavors/forever/flavor.env and wow-forever-ptr/normal/ in the realm list (realm.env, overrides/, versions.env).
 apiVersion: kustomize.config.k8s.io/v1beta1

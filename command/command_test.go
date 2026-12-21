@@ -1,0 +1,171 @@
+package command
+
+import (
+	"bytes"
+	"errors"
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+
+	"github.com/hashicorp/cli"
+)
+
+// optionsOf maps each command to its options struct. Help is hand-written, as Nomad's is, so this table is what keeps
+// it honest: TestHelpListsEveryOption fails when an option is missing from the help, and
+// TestEveryOptionsTypeIsChecked fails when a new options type is missing from this table.
+var optionsOf = map[string]any{
+	cmdRealmsWrite:   RealmsOptions{},
+	cmdRealmsCheck:   RealmsOptions{},
+	cmdGitopsWrite:   GitopsWriteOptions{},
+	cmdGitopsCheck:   GitopsCheckOptions{},
+	cmdRealmPlan:     RealmPlanOptions{},
+	cmdRealmAdd:      RealmPlanOptions{},
+	cmdRealmDBs:      RealmClusterOptions{},
+	cmdRealmRetire:   RealmClusterOptions{},
+	cmdAuthenticator: AuthenticatorOptions{},
+}
+
+func command(t *testing.T, name string) cli.Command {
+	t.Helper()
+	f, ok := Commands(Meta{UI: cli.NewMockUi()})[name]
+	if !ok {
+		t.Fatalf("no command %q", name)
+	}
+	c, err := f()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return c
+}
+
+func TestHelpListsEveryOption(t *testing.T) {
+	for name, opts := range optionsOf {
+		help := command(t, name).Help()
+		typ := reflect.TypeOf(opts)
+		for i := range typ.NumField() {
+			long := typ.Field(i).Tag.Get("long")
+			if long != "" && !strings.Contains(help, "-"+long) {
+				t.Errorf("%s: option -%s is not in its help", name, long)
+			}
+		}
+	}
+}
+
+func TestEveryOptionsTypeIsChecked(t *testing.T) {
+	files, err := filepath.Glob("*.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	listed := map[string]bool{}
+	for _, o := range optionsOf {
+		listed[reflect.TypeOf(o).Name()] = true
+	}
+	found := 0
+	fset := token.NewFileSet()
+	for _, f := range files {
+		if strings.HasSuffix(f, "_test.go") {
+			continue
+		}
+		file, err := parser.ParseFile(fset, f, nil, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ast.Inspect(file, func(n ast.Node) bool {
+			ts, ok := n.(*ast.TypeSpec)
+			if !ok || !strings.HasSuffix(ts.Name.Name, "Options") {
+				return true
+			}
+			found++
+			if !listed[ts.Name.Name] {
+				t.Errorf("%s (%s) is not in optionsOf, so nothing checks its help", ts.Name.Name, f)
+			}
+			return true
+		})
+	}
+	// The guard must be able to fire: it has to have seen the types it is guarding.
+	if found < len(listed) {
+		t.Fatalf("found %d options types in the source, fewer than the %d listed: the scan is broken", found, len(listed))
+	}
+}
+
+func TestEveryCommandDescribesItself(t *testing.T) {
+	for name := range Commands(Meta{UI: cli.NewMockUi()}) {
+		c := command(t, name)
+		if c.Synopsis() == "" {
+			t.Errorf("%s has no synopsis", name)
+		}
+		if !strings.Contains(c.Help(), "Usage: forever "+name) {
+			t.Errorf("%s: help has no usage line for itself", name)
+		}
+	}
+}
+
+func TestCLIReferenceIsCurrent(t *testing.T) {
+	if os.Getenv("UPDATE_CLI_REFERENCE") != "" {
+		if err := os.WriteFile("../docs/cli.md", []byte(Reference()), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	have, err := os.ReadFile("../docs/cli.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(have) != Reference() {
+		t.Error("docs/cli.md is out of date: run make docs")
+	}
+}
+
+type result struct {
+	out, err string
+	code     int
+}
+
+// run runs the command line on the checkout at root.
+func run(t *testing.T, root string, args ...string) result {
+	t.Helper()
+	var out, errOut bytes.Buffer
+	code := runMeta(Meta{root: root}, args, strings.NewReader(""), &out, &errOut)
+	return result{out.String(), errOut.String(), code}
+}
+
+// Forever Control shows what the realm command refuses as it is: one sentence on stderr, nothing on stdout, exit 1.
+func TestARefusalIsOneSentenceOnStderr(t *testing.T) {
+	root, err := filepath.Abs("..")
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := run(t, root, "realm", "plan", "--type=pvp", "--name=a'b", "--", "wow-forever-ptr/y")
+	if r.code != 1 || r.out != "" || r.err != "A name is up to 32 letters, digits, spaces and hyphens.\n" {
+		t.Errorf("got code %d, stdout %q, stderr %q", r.code, r.out, r.err)
+	}
+}
+
+// A name that looks like an option stays a name: Forever Control passes every value as -name=<value>.
+func TestAValueIsNeverTakenForAnOption(t *testing.T) {
+	root, err := filepath.Abs("..")
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := run(t, root, "realm", "plan", "--type=pvp", "--name=--open", "--", "wow-forever-ptr/y")
+	if r.code != 1 || r.err != "A name is up to 32 letters, digits, spaces and hyphens.\n" {
+		t.Errorf("got code %d, stderr %q", r.code, r.err)
+	}
+}
+
+type brokenPipe struct{}
+
+func (brokenPipe) Write([]byte) (int, error) { return 0, errors.New("broken pipe") }
+
+// What a command says and could not write fails it, as Python's print did.
+func TestAWriteThatFailsIsKept(t *testing.T) {
+	m := Meta{Out: brokenPipe{}, Err: brokenPipe{}}
+	m.say("one")
+	if m.unwritten == nil || *m.unwritten == nil {
+		t.Fatal("a failed write was let go")
+	}
+}

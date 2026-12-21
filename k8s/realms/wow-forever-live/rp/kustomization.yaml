@@ -1,4 +1,4 @@
-# Written by tools/realms.py from realms/: change the realm there and run `make realms`.
+# Written by `forever realms` from realms/: change the realm there and run `make realms`.
 # Realm wow-forever-live/rp: "Forever RP", realm 76, world server world-rp in namespace wow-forever-live, world port 8087.
 # Settings: flavors/forever/flavor.env and wow-forever-live/rp/ in the realm list (realm.env, overrides/, versions.env).
 apiVersion: kustomize.config.k8s.io/v1beta1
