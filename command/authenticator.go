@@ -11,8 +11,8 @@ import (
 
 	"github.com/mattn/go-isatty"
 
-	"github.com/TrinityForeverCore/ForeverDeploy/internal/authenticator"
-	"github.com/TrinityForeverCore/ForeverDeploy/internal/repo"
+	"github.com/ForeverCoreProject/ForeverDeploy/internal/authenticator"
+	"github.com/ForeverCoreProject/ForeverDeploy/internal/repo"
 )
 
 // AuthenticatorOptions are authenticator's options.

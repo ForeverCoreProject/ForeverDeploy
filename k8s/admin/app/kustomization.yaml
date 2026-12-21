@@ -6,7 +6,7 @@ labels:
     includeTemplates: true
 resources:
   # pinned: move this ref together with WEB_TAG in versions.env
-  - https://github.com/TrinityForeverCore/ForeverLauncher//k8s/admin?ref=v2.0.0
+  - https://github.com/ForeverCoreProject/ForeverLauncher//k8s/admin?ref=v2.0.0
 images:
   - name: forever-web
     newName: SITE_REGISTRY/forever-web

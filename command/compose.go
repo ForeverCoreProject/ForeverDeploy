@@ -1,8 +1,8 @@
 package command
 
 import (
-	"github.com/TrinityForeverCore/ForeverDeploy/internal/compose"
-	"github.com/TrinityForeverCore/ForeverDeploy/internal/repo"
+	"github.com/ForeverCoreProject/ForeverDeploy/internal/compose"
+	"github.com/ForeverCoreProject/ForeverDeploy/internal/repo"
 )
 
 // ComposeOptions are compose's options.

@@ -8,7 +8,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/TrinityForeverCore/ForeverDeploy/internal/repo"
+	"github.com/ForeverCoreProject/ForeverDeploy/internal/repo"
 )
 
 // Central is the flavor a realm runs when its realm.env names none.

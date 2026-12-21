@@ -5,8 +5,8 @@ import (
 
 	"github.com/hashicorp/cli"
 
-	"github.com/TrinityForeverCore/ForeverDeploy/internal/realms"
-	"github.com/TrinityForeverCore/ForeverDeploy/internal/repo"
+	"github.com/ForeverCoreProject/ForeverDeploy/internal/realms"
+	"github.com/ForeverCoreProject/ForeverDeploy/internal/repo"
 )
 
 // RealmsCommand is the realms noun: the kustomizations that follow from a site's realm list.

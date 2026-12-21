@@ -3,9 +3,9 @@ package command
 import (
 	"github.com/hashicorp/cli"
 
-	"github.com/TrinityForeverCore/ForeverDeploy/internal/realm"
-	"github.com/TrinityForeverCore/ForeverDeploy/internal/repo"
-	"github.com/TrinityForeverCore/ForeverDeploy/internal/value"
+	"github.com/ForeverCoreProject/ForeverDeploy/internal/realm"
+	"github.com/ForeverCoreProject/ForeverDeploy/internal/repo"
+	"github.com/ForeverCoreProject/ForeverDeploy/internal/value"
 )
 
 // RealmCommand is the realm noun: adding a ruleset to a realm group, or taking one away.

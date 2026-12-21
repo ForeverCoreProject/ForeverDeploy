@@ -3,7 +3,7 @@ package command
 import (
 	"github.com/hashicorp/cli"
 
-	"github.com/TrinityForeverCore/ForeverDeploy/internal/gitops"
+	"github.com/ForeverCoreProject/ForeverDeploy/internal/gitops"
 )
 
 // GitopsCommand is the gitops noun: what Argo CD and Kargo read, in a site repo.

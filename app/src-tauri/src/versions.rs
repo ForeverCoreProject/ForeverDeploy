@@ -163,10 +163,10 @@ fn plain(notes: &str) -> String {
     lines.join("\n")
 }
 
-/// The GitHub owner of a source's releases: the launcher moved to the TrinityForeverCore organization, and the realms'
-/// server images still come from blairham/ForeverCore until TrinityForeverCore/ForeverCore builds them.
+/// The GitHub owner of a source's releases: the launcher moved to the ForeverCoreProject organization, and the realms'
+/// server images still come from blairham/ForeverCore until ForeverCoreProject/ForeverCore builds them.
 fn owner(source: &str) -> &'static str {
-    if source == CORE { "blairham" } else { "TrinityForeverCore" }
+    if source == CORE { "blairham" } else { "ForeverCoreProject" }
 }
 
 async fn releases(source: &str) -> Result<Vec<Release>> {

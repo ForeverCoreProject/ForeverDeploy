@@ -11,8 +11,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/TrinityForeverCore/ForeverDeploy/internal/repo"
-	"github.com/TrinityForeverCore/ForeverDeploy/internal/value"
+	"github.com/ForeverCoreProject/ForeverDeploy/internal/repo"
+	"github.com/ForeverCoreProject/ForeverDeploy/internal/value"
 )
 
 const lb = "  ports:\n    - { name: normal, port: 8095, targetPort: world-normal, protocol: TCP }\n"

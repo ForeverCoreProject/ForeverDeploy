@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/TrinityForeverCore/ForeverDeploy/internal/realms"
+	"github.com/ForeverCoreProject/ForeverDeploy/internal/realms"
 )
 
 func copyTree(t *testing.T, from, to string) {

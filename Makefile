@@ -665,11 +665,11 @@ docs:
 app-shared:
 	@rm -rf build/launcher app/ui/shared app/src-tauri/icons && mkdir -p build/launcher app/ui/shared
 	@if [ -n "$(LAUNCHER_DIR)" ]; then mkdir -p build/launcher/app/src-tauri && cp -R "$(LAUNCHER_DIR)/app/ui" build/launcher/app/ && cp -R "$(LAUNCHER_DIR)/app/src-tauri/icons" build/launcher/app/src-tauri/; \
-	else curl -fsSL "https://codeload.github.com/TrinityForeverCore/ForeverLauncher/tar.gz/refs/tags/$(APP_LAUNCHER)" | tar -xz --strip-components=1 -C build/launcher; fi
+	else curl -fsSL "https://codeload.github.com/ForeverCoreProject/ForeverLauncher/tar.gz/refs/tags/$(APP_LAUNCHER)" | tar -xz --strip-components=1 -C build/launcher; fi
 	@cp -R build/launcher/app/ui/style.css build/launcher/app/ui/login.css build/launcher/app/ui/art app/ui/shared/
 	@cp -R build/launcher/app/src-tauri/icons app/src-tauri/icons
 
 # The certificate (public) the login server's TLS is checked against, from the launcher's build variables
 app-ca:
-	@test -f "$(SITE_DIR)/forever_root_ca.crt" || { c=$$(gh variable get FOREVER_CA_CERT -R TrinityForeverCore/ForeverLauncher) && \
+	@test -f "$(SITE_DIR)/forever_root_ca.crt" || { c=$$(gh variable get FOREVER_CA_CERT -R ForeverCoreProject/ForeverLauncher) && \
 	  printf '%s\n' "$$c" > "$(SITE_DIR)/forever_root_ca.crt" && echo "wrote $(SITE_DIR)/forever_root_ca.crt"; }
