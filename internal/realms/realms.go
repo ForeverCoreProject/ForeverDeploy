@@ -235,13 +235,11 @@ roleRef: { apiGroup: rbac.authorization.k8s.io, kind: Role, name: forever-web }
 	}
 }
 
-func realmFile(group string, r Realm, realmsDir, out, root string) string {
+//nolint:funlen // template text, which reads best whole
+func realmFile(group string, r Realm, f Flavor, realmsDir, out, root string) string {
 	here := filepath.Join(out, group, r.Ruleset)
 	realm := filepath.Join(realmsDir, group, r.Ruleset)
-	flavor, ok := r.Settings["FLAVOR"]
-	if !ok {
-		flavor = "forever"
-	}
+	flavor := f.Name
 	envs := []string{
 		rel(filepath.Join(root, "versions.env"), here),
 		rel(filepath.Join(root, "flavors", flavor, "versions.env"), here),
@@ -249,6 +247,27 @@ func realmFile(group string, r Realm, realmsDir, out, root string) string {
 	}
 	port := r.Settings["WORLD_PORT"]
 	ruleset := r.Ruleset
+	// the world server with its bots, or an upstream flavor's without them (k8s/world/upstream)
+	component := "versions"
+	if !f.Bots {
+		component = "upstream"
+	}
+	// worldserver.conf.example, the forever realms' reference copy, where the realm has one
+	example := ""
+	if _, err := os.Stat(filepath.Join(realm, "overrides", "worldserver.conf.example")); err == nil {
+		example = `      - worldserver.conf.example=` + rel(
+			filepath.Join(realm, "overrides", "worldserver.conf.example"),
+			here,
+		) + "\n"
+	}
+	// the flavor's own server image (SERVER_IMAGE in its versions.env); the central login's flavor's is the base's
+	images := ""
+	if !f.CentralLogin {
+		images = `images:
+  # flavor ` + flavor + `'s server image (SERVER_IMAGE in flavors/` + flavor + `/versions.env)
+  - { name: SITE_REGISTRY/forever-trinitycore, newName: SITE_REGISTRY/` + f.Image + ` }
+`
+	}
 	return Header + `# Realm ` + group + `/` + ruleset + `: "` + r.Settings["REALM_NAME"] + `", realm ` + r.Settings["REALM_ID"] +
 		`, world server world-` + ruleset + ` in namespace ` + group + `, world port ` + port + `.
 # Settings: flavors/` + flavor + `/flavor.env and ` + group + `/` + ruleset + `/ in the realm list (realm.env, overrides/, versions.env).
@@ -263,7 +282,7 @@ resources:
 	) + `
 components:
   - ` + rel(
-		filepath.Join(root, "k8s", "world", "versions"),
+		filepath.Join(root, "k8s", "world", component),
 		here,
 	) + `
 labels:
@@ -296,12 +315,8 @@ configMapGenerator:
 		filepath.Join(realm, "overrides", "worldserver.conf"),
 		here,
 	) + `
-      - worldserver.conf.example=` + rel(
-		filepath.Join(realm, "overrides", "worldserver.conf.example"),
-		here,
-	) + `
-    options: { disableNameSuffixHash: true }
-patches:
+` + example + `    options: { disableNameSuffixHash: true }
+` + images + `patches:
   # its world port (WORLD_PORT in realm.env), named for the group's game NLB
   - target: { kind: Deployment, name: world }
     patch: |-
@@ -400,6 +415,32 @@ type File struct {
 	Text string
 }
 
+// built refuses a realm group of a flavor with its own login (LOGIN=group) whose images have no tags yet: such a
+// realm is turned on (ENABLED=1) only once its flavor's image is built, and an empty tag would render an image
+// reference no cluster can pull.
+func built(g Group, f Flavor, realmsDir string) error {
+	if f.CentralLogin {
+		return nil
+	}
+	if f.LoginTag == "" {
+		return fmt.Errorf("realm group %s: flavor %s's image is not built yet (%s is empty in flavors/%s/versions.env); "+
+			"keep its realms ENABLED=0 until it is", g.Name, f.Name, tagKey(f.LoginServer), f.Name)
+	}
+	for _, r := range g.Realms {
+		v, err := repo.ReadEnv(filepath.Join(realmsDir, g.Name, r.Ruleset, "versions.env"))
+		if err != nil {
+			return err
+		}
+		for _, k := range []string{"WORLDSERVER_TAG", "WORLDSERVER_INIT_TAG"} {
+			if v[k] == "" {
+				return fmt.Errorf("realm %s/%s: %s is empty in its versions.env (flavor %s's image, built?)",
+					g.Name, r.Ruleset, k, f.Name)
+			}
+		}
+	}
+	return nil
+}
+
 // Files is everything under o.Out, in the order it is made.
 func Files(o Options) ([]File, error) {
 	o = o.resolved()
@@ -409,14 +450,36 @@ func Files(o Options) ([]File, error) {
 	}
 	var made []File
 	for _, g := range groups {
-		texts := groupFileTexts(g.Name, g.Realms, o.Out, o.Root)
-		for _, name := range groupFiles {
-			made = append(made, File{filepath.Join(o.Out, g.Name, name), texts[name]})
+		// a group's realms share its game data and (for a flavor with LOGIN=group) its login server: one flavor
+		name := flavorOf(g.Realms[0])
+		for _, r := range g.Realms[1:] {
+			if flavorOf(r) != name {
+				return nil, fmt.Errorf("realm group %s mixes flavors %s and %s: a group's realms share its game data, "+
+					"so each flavor needs a group of its own", g.Name, name, flavorOf(r))
+			}
+		}
+		f, err := ReadFlavor(o.Root, name)
+		if err != nil {
+			return nil, fmt.Errorf("realm group %s: %w", g.Name, err)
+		}
+		if err := built(g, f, o.Realms); err != nil {
+			return nil, err
+		}
+		names := groupFiles
+		var texts map[string]string
+		if f.CentralLogin {
+			texts = groupFileTexts(g.Name, g.Realms, o.Out, o.Root)
+		} else {
+			texts = flavorGroupTexts(g.Name, g.Realms, f, o.Out, o.Root)
+			names = append(slices.Clone(groupFiles), "login.yaml")
+		}
+		for _, file := range names {
+			made = append(made, File{filepath.Join(o.Out, g.Name, file), texts[file]})
 		}
 		for _, r := range g.Realms {
 			made = append(made, File{
 				filepath.Join(o.Out, g.Name, r.Ruleset, "kustomization.yaml"),
-				realmFile(g.Name, r, o.Realms, o.Out, o.Root),
+				realmFile(g.Name, r, f, o.Realms, o.Out, o.Root),
 			})
 		}
 	}
@@ -429,6 +492,10 @@ func Files(o Options) ([]File, error) {
 	}
 	// its first realm in WORLD_PORT order, the one the group is named after
 	first := groups[i].Realms[0]
+	if f, err := ReadFlavor(o.Root, flavorOf(first)); err != nil || !f.CentralLogin {
+		return nil, fmt.Errorf("the live realm group %s (SITE_LIVE_GROUP) must run the central login's flavor "+
+			"(LOGIN=central in its deploy.env), not %s", o.LiveGroup, flavorOf(first))
+	}
 	return append(made,
 		File{filepath.Join(o.Out, Login, "kustomization.yaml"), loginFile(o.LiveGroup, first, o.Realms, o.Out, o.Root)},
 		File{filepath.Join(o.Out, Bots, "kustomization.yaml"), botsFile(o.LiveGroup, first, o.Realms, o.Out, o.Root)},

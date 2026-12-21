@@ -50,6 +50,7 @@ README.md has the layout and the everyday commands; this file is the rules for c
 | Component | Built by | Pinned here |
 |---|---|---|
 | world server, bnetserver, bot-bridge images | blairham/ForeverCore (`release` branch, `release.yml`) | the site's `realms/*/*/versions.env`, `flavors/*/versions.env` |
+| an upstream flavor's image (`trinitycore-<flavor>`: world server, its bnetserver or authserver) | blairham/ForeverCore (`docker/upstream/`, workflow "Upstream images", TrinityCore at the commit `docker/upstream/flavors/<flavor>.env` pins) | `flavors/<flavor>/versions.env` and its realms' `versions.env` |
 | website image | blairham/ForeverLauncher (`web-image.yml`, `forever-web:vX.Y.Z` on each release) | `WEB_TAG`, and the `k8s/web` remote ref (move together, both `vX.Y.Z`) |
 | desktop launcher | blairham/ForeverLauncher (release-please) | `LAUNCHER_TAG` |
 | addons | Overseer, Passport, ForeverBinds, Sellswords, ForeverAddons | `website/sources.json` `"tag"` |

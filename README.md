@@ -14,8 +14,8 @@ the buckets and the AWS profile live in your own `site.env`, and the passwords i
 | Path | What it decides |
 |---|---|
 | `versions.env` | Versions shared by everything: website image, launcher release (`LAUNCHER_TAG`), Ollama/MySQL/aws-cli images, the registry |
-| `flavors/<flavor>/` | A server codebase and client: `flavor.env` (client build, …) and `versions.env` (its login server, `BNETSERVER_TAG`) |
-| `realms/` | **An example** realm list: one group with one realm, and the `classic` stub. Your own realm list lives in your site ("Your realms"); this one is used only when your site has none |
+| `flavors/<flavor>/` | A server codebase and client ("Flavors"): `deploy.env` (how it is deployed: its login server and ports, data prefix, bots), `flavor.env` (client build, its own databases) and `versions.env` (its image and login server tag) |
+| `realms/` | **An example** realm list: one group with one realm, and an off example realm group per upstream flavor ("Flavors"). Your own realm list lives in your site ("Your realms"); this one is used only when your site has none |
 | `<realm list>/<group>/<ruleset>/realm.env` | One realm: `FLAVOR`, `REALM_ID`, `REALM_TYPE` (pve/pvp/rp/rppvp), name, address, database, bots (`BOT_*`) |
 | `<realm list>/<group>/<ruleset>/versions.env` | That realm's world server and bot-bridge builds |
 | `<realm list>/<group>/<ruleset>/overrides/worldserver.conf` | Every worldserver.conf setting for that realm: rates, PvP rules, bot tuning (`Playerbot.*`) |
@@ -66,7 +66,7 @@ Your realm list is yours too: `realms/<group>/<ruleset>/` in your site folder (`
 `versions.env`). Every `make` target, `forever realms`, `forever gitops` and `forever realm` read it from there, and
 the realm commands (`forever realm add`, `remove`, `make realm-pull`) change it there. When your site has no
 `realms/`, this repo's `realms/` is used: an example with one group named with the defaults (`wow-forever-live`) and
-one realm, and the `classic` stub. `forever realm add` and `remove` never change the example. To start your own list,
+one realm, and an off example realm group per upstream flavor. `forever realm add` and `remove` never change the example. To start your own list,
 copy it into your site (`cp -R realms <site>/realms`) and change it there (`realms/README.md`).
 
 The kustomizations a realm needs are written from the list, never by hand: into `build/bases/` by `make realms`, which
@@ -387,8 +387,8 @@ website reads them on every request).
 `website/games.json` is the list of games the launcher offers (served at `/api/games`, mounted at `/games`): one
 entry per flavor, with how the launcher finds that game's client (`products`, `gameDirs`, `exes`, `macApp`) and its
 `portal`. Only `"enabled": true` entries reach the launcher, and its game picker appears only when there is more than
-one, so today players see WoW Forever alone. Turn Cataclysm Classic on only when its realm is up (see
-`flavors/cata-classic/README.md`); then `make web-apply`.
+one, so today players see WoW Forever alone. Turn another flavor's game on only when its realm is up (see
+`flavors/<flavor>/README.md`, and blairham/ForeverLauncher#68 for what the launcher still needs); then `make web-apply`.
 
 ## Central login
 
@@ -482,13 +482,48 @@ The history below is from the single-realm days; a second realm of the same flav
 it), or, for good, delete its `auth.realmlist` row after stopping it (ForeverCore `docker/README.md`, "Taking a realm
 away"). Never reuse a deleted realm's id for another realm while players' characters still sit in its databases.
 
-**Stubs.** A realm with `ENABLED=0` in its `realm.env` is described but never rendered, diffed or applied.
-`flavors/cata-classic` with its realm `realms/classic` is one: Cataclysm Classic, from TrinityCore's `cata_classic`
-branch, with no image, data or server yet. Its README lists what it needs to go live.
+**Stubs.** A realm with `ENABLED=0` in its `realm.env` is described but never rendered, diffed or applied. The example
+realms of the upstream flavors (below) are all stubs.
 
-A new **flavor** (retail master, 3.3.5, cata_classic, …) is a new image from its own TrinityCore branch, its own
-client build and game data, and its own login server (3.3.5 uses `authserver`, not `bnetserver`): a
-`flavors/<flavor>/` directory and its own kustomization.
+## Flavors
+
+A **flavor** is one server codebase and its client: `flavors/<flavor>/`, which every realm with `FLAVOR=<flavor>` in its
+`realm.env` runs (`forever` when unset). Five are described:
+
+| Flavor | Server | Login | Login ports | Example realm (off) |
+|---|---|---|---|---|
+| `forever` | blairham/ForeverCore (`release`) | the central bnetserver (`k8s/login`) | 1119, 8081 | `wow-forever-live/normal` (on) |
+| `retail` | TrinityCore `master` | its own bnetserver | 1120, 8082 | `wow-retail/normal` |
+| `cata-classic` | TrinityCore `cata_classic` | its own bnetserver | 1121, 8083 | `wow-cata-classic/normal` |
+| `wotlk-classic` | TrinityCore `wotlk_classic` | its own bnetserver | 1122, 8084 | `wow-wotlk-classic/normal` |
+| `wotlk-335` | TrinityCore `3.3.5` | its own authserver | 3724 | `wow-wotlk/normal` |
+
+Each flavor directory has the same three files:
+
+- `deploy.env`: how it is deployed, which `forever realms` reads. `LOGIN=central` (forever: the central login, shared
+  by its groups) or `group` (its own login server in each of its realm groups); `LOGIN_SERVER` (`bnetserver` or
+  `authserver`) and its ports (`LOGIN_PORT`, `LOGIN_REST_PORT`), none of them Forever's; `DATA_PREFIX`, its game data's
+  prefix in the data bucket; `BOTS` (only forever has bots).
+- `flavor.env`: the server's settings, merged with each realm's `realm.env` into its `forever-env`: `CLIENT_BUILD`,
+  and for an upstream flavor its own `AUTH_DB`, `WORLD_DB` and `HOTFIXES_DB` (3.3.5 has no hotfixes database). A flavor
+  never shares another's auth database: the schemas differ, and each logs in on its own.
+- `versions.env`: its image's ECR repository (`SERVER_IMAGE`) and its login server's tag (`BNETSERVER_TAG`, or
+  `AUTHSERVER_TAG` for 3.3.5).
+
+A realm group runs one flavor (its realms share its game data and, for an upstream flavor, its login server). For an
+upstream flavor's group, `forever realms` writes, beside the usual group and realm kustomizations: the login server
+(`login.yaml`, settings from the group's first realm) with its ports on the group's own NLB (whose address,
+`SITE_<GROUP>_ADDRESS`, is also where the flavor's client logs in), the `game-data-sync` Job reading the flavor's
+`DATA_PREFIX`, and world servers from the flavor's image through `k8s/world/upstream`: no bot-bridge, the flavor's
+`AUTH_DB` in `realm-keep-online`. It refuses such a realm while its images have no tags. A group's name becomes its
+address token, so it takes letters and hyphens only (`SITE_[A-Z_]*`): hence `wow-wotlk` for 3.3.5.
+
+The upstream images are built by blairham/ForeverCore (`docker/upstream/`, workflow **Upstream images**) from
+TrinityCore at a pinned commit, into the ECR repositories `trinitycore-<flavor>` that terraform makes with
+`enable_<flavor> = true`; `flavor_data_groups` gives a flavor's group read access to its data prefix. Each flavor's
+README lists the steps to turn it on: the client (yours), the image, extracting and uploading the game data, the
+databases, the realm, and the launcher (blairham/ForeverLauncher#68). kind-compose (`forever compose`) runs forever's
+realms only.
 
 ## kind-compose
 

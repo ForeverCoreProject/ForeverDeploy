@@ -275,9 +275,10 @@ func (c *RealmDatabasesCommand) Help() string {
 	return helpText(`
 Usage: forever realm databases -context=<context> [options] GROUP/RULESET
 
-  Creates the databases realms/GROUP/RULESET/realm.env names, with a one-shot
-  Job in the login's namespace that has the database's admin secret. Run it
-  before the realm's first deploy.
+  Creates the databases realms/GROUP/RULESET/realm.env names, and those of
+  its flavor's flavor.env (an upstream flavor's own AUTH_DB, WORLD_DB and
+  HOTFIXES_DB), with a one-shot Job in the login's namespace that has the
+  database's admin secret. Run it before the realm's first deploy.
 ` + realmClusterOptionsHelp)
 }
 

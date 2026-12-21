@@ -1,25 +1,41 @@
-# Flavor: cata-classic (stub)
+# Flavor: cata-classic
 
-TrinityCore's `cata_classic` branch, for the Cataclysm Classic client, beside the `forever` flavor. It is a stub:
-it describes the flavor but has no image, no data and no running server. Its only realm, `realms/classic`, is
-`ENABLED=0`, so `make diff` and `make apply` skip it.
+Cataclysm Classic, from upstream TrinityCore's `cata_classic` branch, beside the `forever` flavor. It is described here but not
+live: its example realm, `realms/wow-cata-classic/normal` (copy it into your site's realm list to use it), is `ENABLED=0`, so
+`make render`, `diff` and `apply` skip it.
+
+| File | What it says |
+|---|---|
+| `deploy.env` | How it is deployed: its own `bnetserver` in each of its realm groups, its ports, the bucket prefix of its game data, no bots |
+| `flavor.env` | The server's settings for every realm of the flavor: `CLIENT_BUILD`, and its own `AUTH_DB`, `WORLD_DB`, `HOTFIXES_DB` |
+| `versions.env` | Its image's ECR repository (`SERVER_IMAGE=trinitycore-cata-classic`) and its login server's tag (`BNETSERVER_TAG`) |
 
 To make it live, in order:
 
-1. **The client.** A Cataclysm Classic client of the build in `flavor.env` (`CLIENT_BUILD`). Blizzard's Classic
-   progression has moved on, so check that the build TrinityCore supports can still be installed.
-2. **The image.** TrinityCore `cata_classic` built with a self-contained multi-stage Dockerfile, the same way as
-   ForeverCore's `docker/Dockerfile` (arm64, the nodes are Graviton), pushed to ECR `trinitycore-cata-classic`
-   (`enable_cata_classic = true` in `terraform/terraform.tfvars` creates the repository). Set `BNETSERVER_TAG` here
-   and `WORLDSERVER_TAG` in the realm.
-3. **The game data.** Extracted from that client with the image's extractor, uploaded to the data bucket under its
-   own prefix (not `data/`, which is Forever's).
-4. **Its own databases and login server.** A flavor does not share `auth` with another: the realm needs database
-   names of its own on the RDS instance (ForeverDeploy #1: the server image must take them from env) and its own
-   bnetserver on ports that do not collide with Forever's 1119/8081 on the `game` NLB (or a second NLB/IP).
-5. **No bots.** Playerbots are ForeverCore's; upstream TrinityCore has none, so the realm runs `BOT_BRIDGE=0` and
-   needs no bot-chat.
-6. **The k8s realm.** the realm kustomization (`build/bases/classic/`), from the forever realm with `nameSuffix: -classic`, its own game-data
-   claim and the image above; then `ENABLED=1` in `realms/classic/realm.env`.
-7. **The launcher.** `website/games.json` lists the game for the launcher's game picker (ForeverLauncher);
-   `"enabled": true` there once the realm is up.
+1. **The client.** A Cataclysm Classic client of the build in `flavor.env` (`CLIENT_BUILD`), which you must already have. Blizzard's Classic progression has moved on, so check that a client of this build still runs.
+2. **The image.** `enable_cata_classic = true` in your site's `terraform.tfvars`, `make tf-plan` (it adds the ECR repository
+   `trinitycore-cata-classic` and lets the push role write to it), `make tf-apply`. Then blairham/ForeverCore's workflow **Upstream
+   images** with flavor `cata-classic` builds TrinityCore at the commit `docker/upstream/flavors/cata-classic.env` pins and pushes
+   `trinitycore-cata-classic:<commit>`. Set `BNETSERVER_TAG` here and `WORLDSERVER_TAG` and `WORLDSERVER_INIT_TAG` in the realm's
+   `versions.env` to that tag; until then `forever realms` refuses the realm.
+3. **The game data.** Extracted from your client with the image's own extractors, on the machine that has it:
+   `docker run --rm -v "<client folder>:/wow:ro" -v "$PWD/data:/opt/trinitycore/data" <image> extract`
+   (ForeverCore `docker/upstream/extract.sh`). Upload `data/` to the data bucket under the prefix in `deploy.env`
+   (`DATA_PREFIX=data-cata-classic`), never under `data/`, which is Forever's. Then let the group's `game-data-sync` read it:
+   `flavor_data_groups = { "wow-cata-classic" = "data-cata-classic" }` in `terraform.tfvars`, `make tf-plan`, `make tf-apply`.
+4. **Its databases and login server.** `forever realm databases -context=<context> -site=<site> wow-cata-classic/normal` creates
+   the flavor's own databases (`flavor.env`) and the realm's characters on the RDS instance; the world server fills
+   them at its first start. Its `bnetserver` comes with the realm group (`login.yaml` in its kustomization), on the
+   group's own NLB. bnetserver uses the site's own certificate where the group has a copy of the
+   login's `forever-certs` Secret (`kubectl get secret forever-certs -n <login namespace> -o json`, stripped of its
+   metadata, applied in `wow-cata-classic`), else the self-signed one upstream ships; the launcher trusts only the former.
+5. **No bots.** Playerbots are ForeverCore's; upstream TrinityCore has none, so the realm has no bot-bridge and the
+   bots' chat model is not used.
+6. **The realm.** In your site: copy `realms/wow-cata-classic/`, set `SITE_WOW_CATA_CLASSIC_ADDRESS` in `site.env` to the address of the group's NLB (the
+   `game` Service's load balancer, after the first apply), then `ENABLED=1` in its `realm.env`. `make
+   secrets-copy` (the database password into the new namespace), `make realm-diff REALM=wow-cata-classic` and
+   `REALM=wow-cata-classic/normal`, apply both, then `make realm-jobs REALM=wow-cata-classic` copies the game data. Commit the site, and `make
+   gitops` where Argo CD deploys it.
+7. **The launcher.** `website/games.json` lists the games the launcher offers. What the launcher needs for this
+   flavor's client (its own address and login, accounts on its own auth database) is blairham/ForeverLauncher#68; add
+   the entry, `"enabled": true`, only once that is done and the realm is up.
