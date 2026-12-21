@@ -41,6 +41,12 @@ type Flavor struct {
 	Bots bool
 }
 
+// centralDefault is flavor forever where its deploy.env is not there: flavors/forever/deploy.env's own values.
+var centralDefault = Flavor{
+	Name: Central, Upstream: "blairham/ForeverCore@release", LoginServer: Bnetserver, Image: "forever-trinitycore",
+	DataPrefix: "data", LoginPorts: [][2]string{{"bnet", "1119"}, {"login", "8081"}}, CentralLogin: true, Bots: true,
+}
+
 var (
 	flavorName = regexp.MustCompile(`^[a-z][a-z0-9-]*$`)
 	prefixName = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]*$`)
@@ -64,6 +70,11 @@ func ReadFlavor(root, name string) (Flavor, error) {
 	dir := filepath.Join(root, "flavors", name)
 	path := filepath.Join(dir, "deploy.env")
 	if _, err := os.Stat(path); err != nil {
+		if name == Central {
+			// a checkout from before flavors said how they are deployed (a site repo's submodule pinned to one): forever
+			// is what it always was
+			return centralDefault, nil
+		}
 		return Flavor{}, fmt.Errorf("flavor %s has no %s: every flavor says how it is deployed there", name,
 			filepath.Join("flavors", name, "deploy.env"))
 	}

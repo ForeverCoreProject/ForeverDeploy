@@ -33,6 +33,12 @@ Usage: forever realms <subcommand> [options]
   writes them into build/bases/ before every render, diff and apply; 'forever
   gitops write' writes them into the site repo's gitops/bases/.
 
+  A realm runs its FLAVOR (flavors/<flavor>/, forever when unset), and every
+  realm of a group the same one. A flavor whose deploy.env says LOGIN=group
+  (the upstream TrinityCore flavors) gets its own login server in each of its
+  groups, on the group's game load balancer, its own game data prefix, its own
+  image and no bots; such a realm is refused until its images have tags.
+
 Subcommands:
 
     write    Write the kustomizations from the realm list

@@ -217,9 +217,10 @@ Create a realm's databases, before its first deploy.
 ```text
 Usage: forever realm databases -context=<context> [options] GROUP/RULESET
 
-  Creates the databases realms/GROUP/RULESET/realm.env names, with a one-shot
-  Job in the login's namespace that has the database's admin secret. Run it
-  before the realm's first deploy.
+  Creates the databases realms/GROUP/RULESET/realm.env names, and those of
+  its flavor's flavor.env (an upstream flavor's own AUTH_DB, WORLD_DB and
+  HOTFIXES_DB), with a one-shot Job in the login's namespace that has the
+  database's admin secret. Run it before the realm's first deploy.
 
 Options:
 
@@ -336,6 +337,12 @@ Usage: forever realms <subcommand> [options]
   settings of the live group's (SITE_LIVE_GROUP's) first realm. The Makefile
   writes them into build/bases/ before every render, diff and apply; 'forever
   gitops write' writes them into the site repo's gitops/bases/.
+
+  A realm runs its FLAVOR (flavors/<flavor>/, forever when unset), and every
+  realm of a group the same one. A flavor whose deploy.env says LOGIN=group
+  (the upstream TrinityCore flavors) gets its own login server in each of its
+  groups, on the group's game load balancer, its own game data prefix, its own
+  image and no bots; such a realm is refused until its images have tags.
 
 Subcommands:
 

@@ -7,7 +7,7 @@ fall back to this one, so that a fresh fork renders something.
 | Path | What it is |
 |---|---|
 | `wow-forever-live/normal/` | One realm group with one realm, named with `site.defaults.env`'s live group (`SITE_LIVE_GROUP`): `realm.env`, `overrides/` and `versions.env` |
-| `classic/` | A stub (`ENABLED=0`): described, never rendered or applied (`flavors/cata-classic`) |
+| `wow-retail/`, `wow-cata-classic/`, `wow-wotlk-classic/`, `wow-wotlk/` | One off example realm group per upstream flavor (`ENABLED=0`): described, never rendered or applied until turned on (`flavors/<flavor>/README.md`) |
 
 To start your own:
 

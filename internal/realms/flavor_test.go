@@ -1,6 +1,7 @@
 package realms
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -361,5 +362,26 @@ func TestABadDeployEnvIsRefused(t *testing.T) {
 	}
 	if _, err := ReadFlavor(o.Root, "no-such-flavor"); err == nil {
 		t.Error("a flavor with no deploy.env read")
+	}
+}
+
+// A checkout from before deploy.env (a site's submodule pinned to one) still reads forever as it was, and the
+// built-in copy is what flavors/forever/deploy.env says.
+func TestForeverWithoutDeployEnvIsWhatItsDeployEnvSays(t *testing.T) {
+	f, err := ReadFlavor(t.TempDir(), Central)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := root(t)
+	read, err := ReadFlavor(r, Central)
+	if err != nil {
+		t.Fatal(err)
+	}
+	read.LoginTag = ""
+	if fmt.Sprintf("%+v", f) != fmt.Sprintf("%+v", read) {
+		t.Errorf("built in %+v, flavors/forever/deploy.env %+v", f, read)
+	}
+	if _, err := ReadFlavor(t.TempDir(), "retail"); err == nil {
+		t.Error("another flavor without deploy.env read")
 	}
 }
