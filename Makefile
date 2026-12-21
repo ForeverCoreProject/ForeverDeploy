@@ -3,12 +3,12 @@
 #
 #   make diff            what an apply would change: the login, bots, every realm group and realm, the website
 #   make apply           diff, confirm, apply all of it (CONTEXT=kind-forever: the same on this machine's kind cluster)
-#   make realm-diff      one realm (REALM=wow-forever-live/normal by default) or one realm group's shared parts (REALM=wow-forever-live)
+#   make realm-diff      one realm (REALM=<live group>/normal by default) or one realm group's shared parts (REALM=<group>)
 #   make realm-apply     one realm; a world server restart kicks its players: check who is online first
-#   make realm-jobs      a realm group's one-shot Jobs (REALM=wow-forever-live: game-data-sync)
+#   make realm-jobs      a realm group's one-shot Jobs (REALM=<group>: game-data-sync)
 #   make realm-pull      copy settings edited in the cluster (admin API, Bots tab, news) back into the repo
 #   SERVER_TAG=<tag>     with CONTEXT=kind-forever: try a server build (every world server and bnetserver at <tag>)
-#   make secrets-copy    the realms' Secret (forever-secrets) from the namespace wow-forever-login into each realm namespace
+#   make secrets-copy    the realms' Secret (forever-secrets) from the login's namespace into each realm namespace
 #   make web-origin-secret  secrets.env's WEB_ORIGIN_SECRET into forever-web-secrets (CLIENT_IP_SECRET), as CloudFront sends it
 #   make web-diff        the website only
 #   make web-apply
@@ -52,10 +52,6 @@ ifeq ($(KC_TARGET),local)
 CONTEXT      := kind-forever
 endif
 CONTEXT      ?= forever
-# the login's namespace: bnetserver, the website, the login database tunnel (k8s/login, k8s/web)
-NAMESPACE    ?= wow-forever-login
-REALM        ?= $(if $(filter kind-forever,$(CONTEXT)),wow-forever-ltr/normal,wow-forever-live/normal)
-FLAVOR       := $(shell sed -n 's/^FLAVOR=//p' realms/$(REALM)/realm.env 2>/dev/null)
 # Your site: the account-specific values (site.env), the passwords (secrets.env) and terraform's backend and
 # variables (backend.hcl, terraform.tfvars), all outside git. Templates: *.example in this repo (README, "Your site").
 # ~/.config/forever/forever.mk, if there, says where they are for every checkout and worktree (a site repo:
@@ -64,8 +60,15 @@ FLAVOR       := $(shell sed -n 's/^FLAVOR=//p' realms/$(REALM)/realm.env 2>/dev/
 SITE_DIR     ?= $(HOME)/.config/forever/eks
 SITE         := $(SITE_DIR)/site.env
 SECRETS      ?= $(SITE_DIR)/secrets.env
+# The names a site may choose (the login's namespace, the realm groups'), this repo's own unless site.env says otherwise
+-include site.defaults.env
 -include $(SITE)
-# Every SITE_* token in the repo is replaced with its site.env value on the way out; a token left over is an error
+# the login's namespace: bnetserver, the website, the login database tunnel (k8s/login, k8s/web)
+NAMESPACE    ?= $(SITE_LOGIN_NAMESPACE)
+REALM        ?= $(if $(filter kind-forever,$(CONTEXT)),$(SITE_LTR_GROUP)/normal,$(SITE_LIVE_GROUP)/normal)
+FLAVOR       := $(shell sed -n 's/^FLAVOR=//p' realms/$(REALM)/realm.env 2>/dev/null)
+# Every SITE_* token in the repo is replaced with its site.env value on the way out (site.defaults.env's for the
+# names site.env leaves out); a token left over is an error
 SUBST        := sed -f build/site.sed
 NO_TOKENS    := { o=$$(cat); if printf '%s' "$$o" | grep -qo 'SITE_[A-Z_]*'; then \
                   echo "site.env is missing: $$(printf '%s' "$$o" | grep -o 'SITE_[A-Z_]*' | sort -u | tr '\n' ' ')" >&2; exit 1; fi; \
@@ -104,13 +107,14 @@ RKUBECTL     := kubectl --context $(CONTEXT)
 REALM_GROUP   = $(firstword $(subst /, ,$(REALM)))
 REALM_RULESET = $(word 2,$(subst /, ,$(REALM)))
 
-export AWS_PROFILE AWS_REGION
+export AWS_PROFILE AWS_REGION SITE_LOGIN_NAMESPACE
 
-# Rebuilt on every run: with CONTEXT=kind-forever, local/site.env's addresses (127.0.0.1) come first and win
-build/site.sed: $(SITE) FORCE
+# Rebuilt on every run: with CONTEXT=kind-forever, local/site.env's addresses (127.0.0.1) come first and win;
+# site.defaults.env comes last, so it fills in only the names site.env leaves out
+build/site.sed: $(SITE) site.defaults.env FORCE
 	@test -f $(SITE) || { echo "no $(SITE): copy site.env.example there and fill it in" >&2; exit 1; }
 	@mkdir -p build && { $(if $(filter kind-forever,$(CONTEXT)),sed -n 's/^\(SITE_[A-Z_]*\)=\(.*\)$$/s|\1|\2|g/p' local/site.env;) \
-	  sed -n 's/^\(SITE_[A-Z_]*\)=\(.*\)$$/s|\1|\2|g/p' $(SITE); } > $@.tmp && \
+	  sed -n 's/^\(SITE_[A-Z_]*\)=\(.*\)$$/s|\1|\2|g/p' $(SITE) site.defaults.env; } > $@.tmp && \
 	  { cmp -s $@.tmp $@ && rm $@.tmp || mv $@.tmp $@; }
 
 .PHONY: FORCE
@@ -217,7 +221,7 @@ realm-apply: no-old-layout build/site.sed
 	@[ -n "$${CONFIRMED:-}" ] || { $(MAKE) --no-print-directory realm-diff; read -r -p "Apply $(REALM)? [y/N] " a; [ "$$a" = y ]; }
 	@$(RENDER) k8s/realms/$(REALM) | $(NO_JOBS) | $(RKUBECTL) apply -f -
 
-# Re-runs a realm group's one-shot Jobs (REALM=wow-forever-live: game-data-sync); JOB=<name> for one. A Job is immutable, so
+# Re-runs a realm group's one-shot Jobs (REALM=<group>: game-data-sync); JOB=<name> for one. A Job is immutable, so
 # the old one is replaced.
 realm-jobs: build/site.sed
 	@$(if $(filter $(REALM_GROUP),$(foreach r,$(REALMS),$(firstword $(subst /, ,$(r))))),:,echo "realm $(REALM) is not one of $(CONTEXT)'s ($(REALMS)): the LTR (CLUSTER=local) is kind-forever's alone" >&2; exit 1)
@@ -226,7 +230,7 @@ realm-jobs: build/site.sed
 	@for j in $$(yq '.metadata.name' build/jobs.yaml | grep -v '^---$$'); do $(RKUBECTL) -n $(REALM_GROUP) delete job "$$j" --ignore-not-found; done
 	@$(RKUBECTL) apply -f build/jobs.yaml
 
-# The realms' database password: created by hand in the namespace wow-forever-login (README, "Your site"), copied from there
+# The realms' database password: created by hand in the login's namespace, SITE_LOGIN_NAMESPACE (README, "Your site"), copied from there
 secrets-copy:
 	@for g in $(GROUPS); do \
 	  $(KUBECTL) get secret forever-secrets -o json | jq '{apiVersion, kind, type, data, metadata: {name: .metadata.name}}' | \
@@ -252,11 +256,11 @@ realm-pull:
 # --- website ---------------------------------------------------------------------------------------------------------
 # The login's render: on kind-forever its bnetserver names the first realm after the LTR's (it keeps realm 70's row
 # in step with its own settings, which are the live group's first realm)
-LTR_FIRST     := realms/wow-forever-ltr/normal/realm.env
-LTR_NAME      := $(shell sed -n 's/^REALM_NAME=//p' $(LTR_FIRST))
+LTR_FIRST     := realms/$(SITE_LTR_GROUP)/normal/realm.env
+LTR_NAME      := $(shell sed -n 's/^REALM_NAME=//p' $(LTR_FIRST) 2>/dev/null)
 LOGIN_RENDER  = $(RENDER) k8s/login $(if $(filter kind-forever,$(CONTEXT)),| yq '(select(.kind == "ConfigMap" and .metadata.name == "forever-env") | .data.REALM_NAME) = "$(LTR_NAME)"')
 # The website's render: on kind-forever it manages the LTR's first realm instead of the live group's
-WEB_RENDER    = $(RENDER) k8s/web $(if $(filter kind-forever,$(CONTEXT)),| sed 's/wow-forever-live/wow-forever-ltr/g')
+WEB_RENDER    = $(RENDER) k8s/web $(if $(filter kind-forever,$(CONTEXT)),| sed 's/$(SITE_LIVE_GROUP)/$(SITE_LTR_GROUP)/g')
 web-diff: build/site.sed
 	@echo "== website"
 	@$(call diff_or_list_web)
@@ -279,7 +283,7 @@ login-apply: no-old-layout build/site.sed
 .PHONY: authenticator
 authenticator:
 	@[ -n "$(EMAIL)" ] || { echo "usage: make authenticator EMAIL=<account e-mail>"; exit 1; }
-	@python3 tools/authenticator.py --context "$(CONTEXT)" "$(EMAIL)"
+	@python3 tools/authenticator.py --context "$(CONTEXT)" --namespace "$(NAMESPACE)" "$(EMAIL)"
 
 # --- the bots' chat model -------------------------------------------------------------------------------------------
 # bot-chat in its own namespace, shared by every realm (k8s/bots). Applying it restarts no realm.
@@ -331,7 +335,7 @@ versions:
 tf-init:
 	terraform -chdir=terraform init -reconfigure -backend-config=$(SITE_DIR)/backend.hcl
 # The RDS master password comes from secrets.env (RDS_ADMIN_PASSWORD); without it a plan would clear it
-TF := set -a; . $(SECRETS); set +a; TF_VAR_db_master_password="$$RDS_ADMIN_PASSWORD" TF_VAR_web_origin_secret="$${WEB_ORIGIN_SECRET:-}" TF_CLI_ARGS_plan="-var-file=$(SITE_DIR)/terraform.tfvars" TF_CLI_ARGS_apply="-var-file=$(SITE_DIR)/terraform.tfvars" terraform -chdir=terraform
+TF := set -a; . $(SECRETS); set +a; TF_VAR_db_master_password="$$RDS_ADMIN_PASSWORD" TF_VAR_web_origin_secret="$${WEB_ORIGIN_SECRET:-}" TF_VAR_live_group="$(SITE_LIVE_GROUP)" TF_VAR_ptr_group="$(SITE_PTR_GROUP)" TF_CLI_ARGS_plan="-var-file=$(SITE_DIR)/terraform.tfvars" TF_CLI_ARGS_apply="-var-file=$(SITE_DIR)/terraform.tfvars" terraform -chdir=terraform
 tf-plan:
 	@$(TF) plan
 tf-apply:

@@ -94,7 +94,8 @@ module "data_sync_pod_identity" {
     },
   ]
 
-  # forever: the first realm, until it moves to wow-forever-live (make realm-move); then each realm group's namespace
+  # forever: the first realm, until it moves to the live group (make realm-move); then each realm group's namespace.
+  # The keys keep their first names: a renamed key would replace the association.
   associations = {
     game_data_sync = {
       cluster_name    = module.eks.cluster_name
@@ -103,12 +104,12 @@ module "data_sync_pod_identity" {
     }
     game_data_sync_wow_forever_live = {
       cluster_name    = module.eks.cluster_name
-      namespace       = "wow-forever-live"
+      namespace       = var.live_group
       service_account = "game-data-sync"
     }
     game_data_sync_wow_forever_ptr = {
       cluster_name    = module.eks.cluster_name
-      namespace       = "wow-forever-ptr"
+      namespace       = var.ptr_group
       service_account = "game-data-sync"
     }
   }

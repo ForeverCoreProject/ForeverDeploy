@@ -4,7 +4,7 @@
 #   make web-diff && make web-apply
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
-namespace: wow-forever-login
+namespace: SITE_LOGIN_NAMESPACE
 # every object and pod, for filtering (kubectl get pods -A -l app.kubernetes.io/part-of=forever)
 labels:
   - pairs: { app.kubernetes.io/part-of: forever, app.kubernetes.io/component: website }
@@ -58,7 +58,7 @@ patches:
       # namespace. REALM_* and WORLD_WORKLOAD need ForeverLauncher #45 too; an older website ignores them.
       - op: add
         path: /spec/template/spec/containers/0/env/-
-        value: { name: REALM_NAMESPACE, value: wow-forever-live }
+        value: { name: REALM_NAMESPACE, value: SITE_LIVE_GROUP }
       - op: add
         path: /spec/template/spec/containers/0/env/-
         value: { name: WORLD_WORKLOAD, value: world-normal }
@@ -80,8 +80,8 @@ patches:
             containers:
               - name: web
                 env:
-                  - { name: SOAP_URL, value: "http://world-normal.wow-forever-live:7878/" }
-                  - { name: WORLD_HOST, value: game.wow-forever-live }
+                  - { name: SOAP_URL, value: "http://world-normal.SITE_LIVE_GROUP:7878/" }
+                  - { name: WORLD_HOST, value: game.SITE_LIVE_GROUP }
                   # sign-ups counted per visitor behind CloudFront (ForeverLauncher #54): x-forever-viewer, from terraform/edge.tf's
                   # web-viewer function, believed only beside the x-forever-origin secret. Required here (make web-origin-secret),
                   # so a website without it does not start rather than believe a header anyone reaching the ALB can write.

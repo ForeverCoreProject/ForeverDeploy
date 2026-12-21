@@ -19,5 +19,5 @@ rules:
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
 metadata: { name: forever-web, namespace: bots }
-subjects: [{ kind: ServiceAccount, name: forever-web, namespace: wow-forever-login }]
+subjects: [{ kind: ServiceAccount, name: forever-web, namespace: SITE_LOGIN_NAMESPACE }]
 roleRef: { apiGroup: rbac.authorization.k8s.io, kind: Role, name: forever-web }

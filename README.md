@@ -51,6 +51,13 @@ k8s, compose or kind-compose replaces them from `site.env` and stops with "site.
 set, so a placeholder never reaches the cluster. To start a new deployment: copy the templates, `make tf-init`,
 `make tf-apply`, then fill `site.env` from `terraform output`.
 
+Some names have defaults: `site.defaults.env` in this repo holds this deployment's namespaces (the login's,
+`SITE_LOGIN_NAMESPACE`, and the realm groups', `SITE_LIVE_GROUP`, `SITE_PTR_GROUP`, `SITE_LTR_GROUP`). A key set in
+your `site.env` wins; one left out keeps the default. The Makefile, terraform (through `make tf-plan` / `tf-apply`) and
+`tools/gitops.py` all read it. So far the login, the website, the admin page, the bots' rights, `rds-init` and the
+local cluster follow these names. The realm groups' own directories (`realms/`, `k8s/realms/`, `compose/`) still
+carry this deployment's names, until they move to the site repo (#42).
+
 ### Keeping your site in a private repo
 
 Your site can live in a git repository of its own instead of a home folder: one place to change it, a history of every
@@ -386,6 +393,8 @@ Needs a server image with the central login (ForeverCore `AUTH_DB_HOST`, `REALM_
 those settings and runs the local realm against the local auth database, as before.
 
 ## Namespaces
+
+With `site.defaults.env`'s names (your `site.env` may choose others, "Your site"):
 
 | Namespace | Holds |
 |---|---|
