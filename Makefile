@@ -380,22 +380,23 @@ compose-down: site-env build/realms
 
 # --- kind-compose ----------------------------------------------------------------------------------------------------
 # The realms as compose services on a cluster, two projects (README.md, "kind-compose"):
-#   KC_PROJECT=forever   compose/forever.yml: the login, live (normal, pvp, rp) and the PTR (normal, pvp, rp).
+#   KC_PROJECT=forever   compose/forever.yml: the login, the live group and the PTR group (SITE_LIVE_GROUP, SITE_PTR_GROUP).
 #                        KC_TARGET=eks: the remote cluster (kc-dry-run only: kc-up and kc-down refuse it, the move from
 #                        the kustomize objects is not decided); KC_TARGET=local: all of it on this machine's kind cluster,
 #                        for when there is no remote deployment.
-#   KC_PROJECT=ltr       compose/ltr.yml: the LTR (its own login; normal, pvp, rp) on this machine's kind cluster, beside
-#                        a remote deployment. Local only.
-# Both read each realm's own realm.env, worldserver.conf and versions.env from the realm list: nothing is copied into
-# compose. The compose files name the realms they run; their services and keys drop what the groups' names share
-# (KC_PREFIX, SITE_LIVE_GROUP less its "live": the live group's pvp is live-pvp, LIVE_PVP_...).
+#   KC_PROJECT=ltr       compose/ltr.yml: the LTR group (SITE_LTR_GROUP; its own login) on this machine's kind cluster,
+#                        beside a remote deployment. Local only.
+# kc-render writes both compose files from the realm list (`forever compose`; not committed). Both read each realm's
+# own realm.env, worldserver.conf and versions.env from the realm list: nothing is copied into compose. Their services
+# and keys drop what the groups' names share (KC_PREFIX, SITE_LIVE_GROUP less its "live", or nothing when it does not
+# end in "live": the live group's pvp is live-pvp, LIVE_PVP_...).
 # KC_PROJECT, KC_TARGET and CONTEXT are set at the top of this file (a local target is always CONTEXT=kind-forever).
 KCOMPOSE   ?= go run github.com/blairham/kind-compose/cmd/kind-compose@v0.2.0
 KC_CONFIG   = kind-compose$(if $(filter ltr,$(KC_PROJECT)),.ltr).yml
 KC_FILE     = $(if $(filter ltr,$(KC_PROJECT)),ltr,forever).yml
 KC_NAME     = $(if $(filter ltr,$(KC_PROJECT)),forever-ltr,forever)
 KC_NS       = $(if $(filter eks,$(KC_TARGET)),forever-compose,$(KC_NAME))
-KC_PREFIX  := $(patsubst %live,%,$(SITE_LIVE_GROUP))
+KC_PREFIX  := $(if $(filter %live,$(SITE_LIVE_GROUP)),$(patsubst %live,%,$(SITE_LIVE_GROUP)))
 KC_GROUPS   = $(if $(filter ltr,$(KC_PROJECT)),$(SITE_LTR_GROUP),$(SITE_LIVE_GROUP) $(SITE_PTR_GROUP))
 KC_REALMS   = $(foreach g,$(KC_GROUPS),$(patsubst $(REALMS_DIR)/%/realm.env,%,$(wildcard $(REALMS_DIR)/$(g)/*/realm.env)))
 # Which rulesets of the PTR and the LTR run. Normal always; pvp and rp only for testing more than one realm, as compose
@@ -446,6 +447,7 @@ KC_DOCKER   = docker compose --project-directory compose -p $(KC_NAME) $(KC_ENV)
 # site's values filled in. A realm's image tags become <GROUP>_<RULESET>_WORLDSERVER_TAG and _BOT_BRIDGE_TAG
 # (the live group's pvp: LIVE_PVP_...), since interpolation has one value per name and each realm pins its own.
 kc-render: build/site.sed build/realms
+	@$(FOREVER) compose -site=$(SITE_DIR) -realms=$(REALMS_DIR)
 	@mkdir -p build/env
 	@$(SUBST) compose/$(KC_CONFIG) | $(NO_TOKENS) | yq '.compose |= map("../compose/" + .)' > build/$(KC_CONFIG)
 	@for f in versions.env flavors/forever/versions.env flavors/forever/flavor.env; do \

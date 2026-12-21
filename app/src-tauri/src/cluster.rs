@@ -1,7 +1,7 @@
 //! What runs in a cluster, read with kubectl (the caller's own cluster credentials).
 
 use crate::run;
-use crate::site::{Realm, Result};
+use crate::site::{Names, Realm, Result};
 use serde::Serialize;
 use serde_json::Value;
 
@@ -51,27 +51,31 @@ pub fn pin(workloads: &mut [Workload], realms: &[Realm], repo: &std::path::Path)
     }
 }
 
-fn role(namespace: &str, name: &str) -> Option<&'static str> {
-    let realm_group = namespace.starts_with("wow-");
+/// What a workload is, by where it runs: a realm group's namespace (one of the site's groups, or a known realm's) holds
+/// world servers, the login's namespace (SITE_LOGIN_NAMESPACE) the login and the website. "forever" is the namespace
+/// of before the realm groups.
+fn role(namespace: &str, name: &str, names: &Names, realms: &[Realm]) -> Option<&'static str> {
+    let realm_group = names.groups.iter().any(|g| g == namespace) || realms.iter().any(|r| r.namespace == namespace && r.namespace != "forever");
+    let login = namespace == "forever" || (!names.login.is_empty() && namespace == names.login);
     match (namespace, name) {
         ("forever", "worldserver") => Some("world"),
         (_, n) if realm_group && n.starts_with("world-") => Some("world"),
-        ("forever" | "wow-forever-login", "bnetserver") => Some("login"),
-        ("forever" | "wow-forever-login", "web") => Some("website"),
+        (_, "bnetserver") if login => Some("login"),
+        (_, "web") if login => Some("website"),
         ("forever" | "bots", "bot-chat") => Some("bots"),
         _ => None,
     }
 }
 
 /// The server's workloads out of `kubectl get deployments,statefulsets,pods,configmaps -A -o json`, realms first.
-pub fn read(list: &Value, realms: &[Realm]) -> Vec<Workload> {
+pub fn read(list: &Value, realms: &[Realm], names: &Names) -> Vec<Workload> {
     let items = list["items"].as_array().map(Vec::as_slice).unwrap_or_default();
     let text = |v: &Value| v.as_str().unwrap_or_default().to_string();
-    let managed = managed_world(items);
+    let managed = managed_world(items, names);
     let mut found = Vec::new();
     for item in items.iter().filter(|i| i["kind"] == "Deployment" || i["kind"] == "StatefulSet") {
         let (namespace, name) = (text(&item["metadata"]["namespace"]), text(&item["metadata"]["name"]));
-        let Some(role) = role(&namespace, &name) else { continue };
+        let Some(role) = role(&namespace, &name, names, realms) else { continue };
         let wanted = item["spec"]["replicas"].as_i64().unwrap_or(1);
         let ready = item["status"]["readyReplicas"].as_i64().unwrap_or(0);
         let updated = item["kind"] != "Deployment" || item["status"]["updatedReplicas"].as_i64().unwrap_or(0) >= wanted;
@@ -122,8 +126,9 @@ fn cluster_name(items: &[Value], namespace: &str, workload: &str) -> Option<Stri
 
 /// (namespace, name) of the one world server the website manages: its REALM_NAMESPACE and WORLD_WORKLOAD, by default
 /// the worldserver beside it.
-fn managed_world(items: &[Value]) -> Option<(String, String)> {
-    let web = items.iter().find(|i| i["kind"] == "Deployment" && role(i["metadata"]["namespace"].as_str().unwrap_or(""), i["metadata"]["name"].as_str().unwrap_or("")) == Some("website"))?;
+fn managed_world(items: &[Value], names: &Names) -> Option<(String, String)> {
+    let website = |i: &Value| role(i["metadata"]["namespace"].as_str().unwrap_or(""), i["metadata"]["name"].as_str().unwrap_or(""), names, &[]) == Some("website");
+    let web = items.iter().find(|i| i["kind"] == "Deployment" && website(i))?;
     let env = web["spec"]["template"]["spec"]["containers"][0]["env"].as_array().map(Vec::as_slice).unwrap_or_default();
     let get = |k: &str| env.iter().find(|e| e["name"] == k).and_then(|e| e["value"].as_str()).map(String::from);
     let beside = web["metadata"]["namespace"].as_str()?.to_string();
@@ -153,7 +158,7 @@ pub async fn workloads(context: &str, realms: &[Realm]) -> Result<Vec<Workload>>
     let args = ["--context", context, "--request-timeout=20s", "get", "deployments,statefulsets,pods,configmaps", "-A", "-o", "json"];
     let text = run::output("kubectl", &args, None).await?;
     let list: Value = serde_json::from_str(&text).map_err(|e| format!("kubectl: {e}"))?;
-    Ok(read(&list, realms))
+    Ok(read(&list, realms, &Names::load()))
 }
 
 /// The kubectl arguments that start, stop or restart a workload.
@@ -194,7 +199,7 @@ pub mod tests {
             deployment("forever", "bnetserver", 1, 0, json!([])), deployment("kube-system", "coredns", 1, 1, json!([])),
             pod("2026-12-15T10:00:00Z", 1), pod("2026-12-15T11:00:00Z", 2)]});
         let stub = Realm { enabled: false, ..realm("classic", "Classic", "forever", "worldserver") };
-        let found = read(&list, &[stub, realm("forever", "Forever", "forever", "worldserver")]);
+        let found = read(&list, &[stub, realm("forever", "Forever", "forever", "worldserver")], &Names::default());
         assert_eq!(found.iter().map(|w| w.role).collect::<Vec<_>>(), ["world", "login", "website"]);
         let world = &found[0];
         assert_eq!((world.title.as_str(), world.realm.as_str(), world.version.as_str(), world.state), ("Forever", "forever", "v1", "running"));
@@ -203,21 +208,37 @@ pub mod tests {
         assert_eq!(found[1].state, "starting");
     }
 
+    /// The site's names, not this deployment's: its groups and its login's namespace. A group with no realm in the list
+    /// any more is still read (a removed ruleset's server), and a namespace that is neither is not.
     #[test]
     fn a_namespace_per_realm_group() {
-        let env = json!([{"name": "REALM_NAMESPACE", "value": "wow-forever-live"}, {"name": "WORLD_WORKLOAD", "value": "world-normal"}]);
+        let names = Names { login: "acme-login".into(), groups: vec!["acme-live".into(), "acme-beta".into()] };
+        let env = json!([{"name": "REALM_NAMESPACE", "value": "acme-live"}, {"name": "WORLD_WORKLOAD", "value": "world-normal"}]);
         let list = json!({"items": [
-            deployment("wow-forever-live", "world-pvp", 0, 0, json!([])), deployment("wow-forever-live", "world-normal", 1, 1, json!([])),
-            deployment("wow-forever-login", "web", 1, 1, env), deployment("bots", "bot-chat", 1, 1, json!([]))]});
-        let found = read(&list, &[realm("wow-forever-live/normal", "Forever", "wow-forever-live", "world-normal")]);
+            deployment("acme-live", "world-pvp", 0, 0, json!([])), deployment("acme-live", "world-normal", 1, 1, json!([])),
+            deployment("acme-beta", "world-old", 1, 1, json!([])), deployment("forever-compose", "world-live-normal", 1, 1, json!([])),
+            deployment("acme-login", "web", 1, 1, env), deployment("acme-login", "bnetserver", 1, 1, json!([])),
+            deployment("wow-forever-login", "web", 1, 1, json!([])), deployment("bots", "bot-chat", 1, 1, json!([]))]});
+        let found = read(&list, &[realm("acme-live/normal", "Forever", "acme-live", "world-normal")], &names);
         assert_eq!(found.iter().map(|w| (w.title.as_str(), w.managed, w.state)).collect::<Vec<_>>(), [
-            ("Forever", true, "running"), ("wow-forever-live/pvp", false, "stopped"), ("Website", false, "running"), ("Bot chat", false, "running")]);
+            ("acme-beta/old", false, "running"), ("Forever", true, "running"), ("acme-live/pvp", false, "stopped"),
+            ("Login server", false, "running"), ("Website", false, "running"), ("Bot chat", false, "running")]);
+        // a group only the realm list knows
+        let other = read(&list, &[realm("acme-beta/old", "Old", "acme-beta", "world-old")], &Names::default());
+        assert_eq!(other.iter().map(|w| w.title.as_str()).collect::<Vec<_>>(), ["Old", "Bot chat"]);
+    }
+
+    #[test]
+    fn the_names_a_site_chooses() {
+        let env = |pairs: &[(&str, &str)]| pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
+        let names = Names::of(env(&[("SITE_LOGIN_NAMESPACE", "l"), ("SITE_LIVE_GROUP", "a"), ("SITE_PTR_GROUP", ""), ("SITE_LTR_GROUP", "c")]));
+        assert_eq!(names, Names { login: "l".into(), groups: vec!["a".into(), "c".into()] });
     }
 
     #[test]
     fn actions() {
         let list = json!({"items": [deployment("forever", "worldserver", 1, 1, json!([]))]});
-        let w = &read(&list, &[])[0];
+        let w = &read(&list, &[], &Names::default())[0];
         assert_eq!(action_args("forever", "restart", w).unwrap().join(" "), "--context forever -n forever rollout restart deployment/worldserver");
         assert_eq!(action_args("forever", "stop", w).unwrap().last().unwrap(), "--replicas=0");
         assert_eq!(action_args("forever", "delete", w), None);

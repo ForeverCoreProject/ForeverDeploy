@@ -127,10 +127,32 @@ impl Site {
     }
 }
 
+/// The names a site chooses (README, "Your site"): the login's namespace and the realm groups'. The site's site.env
+/// wins; what it leaves out is the checkout's site.defaults.env.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Names {
+    pub login: String,
+    pub groups: Vec<String>,
+}
+
+impl Names {
+    pub fn load() -> Self {
+        let defaults = read_env(&Path::new(&Settings::load().repo).join("site.defaults.env"));
+        let site = site_dir().map(|d| read_env(&d.join("site.env"))).unwrap_or_default();
+        Self::of(defaults.into_iter().chain(site).collect())
+    }
+
+    pub(crate) fn of(env: BTreeMap<String, String>) -> Self {
+        let get = |k: &str| env.get(k).cloned().filter(|v| !v.is_empty());
+        let groups = ["SITE_LIVE_GROUP", "SITE_PTR_GROUP", "SITE_LTR_GROUP"].into_iter().filter_map(get).collect();
+        Self { login: get("SITE_LOGIN_NAMESPACE").unwrap_or_default(), groups }
+    }
+}
+
 /// A realm as the realm list describes it: <realm>/ or <group>/<ruleset>/.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Realm {
-    /// The Makefile's REALM: "forever" or "wow-forever-live/pvp".
+    /// The Makefile's REALM: "forever" or "<group>/<ruleset>", such as "live/pvp".
     pub id: String,
     pub name: String,
     pub kind: String,

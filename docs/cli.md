@@ -11,6 +11,7 @@ Options take one dash or two (`-site`, `--site`). Errors go to standard error an
 | Command | What it does |
 | --- | --- |
 | [`authenticator`](#authenticator) | Set up an authenticator on an administrator's account |
+| [`compose`](#compose) | Write the kind-compose projects that follow from the realm list |
 | [`gitops`](#gitops) | Write or check a site repo's Argo CD and Kargo files |
 | [`gitops check`](#gitops-check) | Render every overlay and compare it with make render |
 | [`gitops write`](#gitops-write) | Write the site repo's gitops/ |
@@ -51,7 +52,38 @@ Options:
 
   -namespace=<namespace>
     The login's namespace, where the website runs. Defaults to
-    wow-forever-login.
+    SITE_LOGIN_NAMESPACE: your site's (SITE_DIR), else site.defaults.env's.
+```
+
+## compose
+
+Write the kind-compose projects that follow from the realm list.
+
+```text
+Usage: forever compose [options]
+
+  Writes the kind-compose projects (README, "kind-compose") from your site's
+  realm list: OUT/forever.yml, the login with the live group
+  (SITE_LIVE_GROUP) and the PTR group (SITE_PTR_GROUP), and OUT/ltr.yml, the
+  LTR group (SITE_LTR_GROUP) with its own login, when the realm list has one.
+  A realm's services, image tag names and profile are named by its key: its
+  group less what the groups' names share, a dash, its ruleset (ptr-pvp). A
+  group's first realm in WORLD_PORT order starts first; its others wait for
+  it. 'make kc-render' runs it.
+
+Options:
+
+  -site=<dir>
+    Your site: its realms/ is the realm list, and its site.env names the live
+    group. Defaults to SITE_DIR from the environment; without either, this
+    checkout's example realm list and site.defaults.env.
+
+  -realms=<dir>
+    The realm list, instead of the site's.
+
+  -out=<dir>
+    Where the projects go. Defaults to the checkout's compose/, beside the
+    files they extend.
 ```
 
 ## gitops

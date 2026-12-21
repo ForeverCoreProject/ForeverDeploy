@@ -29,7 +29,7 @@ the buckets and the AWS profile live in your own `site.env`, and the passwords i
 | `k8s/web/` | The website: ForeverLauncher's `k8s/` at a pinned commit, plus everything in `website/` |
 | `k8s/login/` | The central login's shared parts: `login-db-tunnel`, the way in to the auth database for realms outside the cluster |
 | `k8s/jobs/` | One-shot Jobs run by hand (`rds-init`) |
-| `compose/` | The realms as compose services through kind-compose: `forever.yml` (login, live, PTR) and `ltr.yml` (the LTR) |
+| `compose/` | The realms as compose services through kind-compose. `forever.yml` (login, live, PTR) and `ltr.yml` (the LTR) are *not committed*: `make kc-render` writes them from the realm list (`forever compose`) |
 | `app/` | Forever Control, the desktop app for server administrators (see "Forever Control") |
 | `cmd/forever/`, `command/`, `internal/` | `forever`, this checkout's own tools in Go: `realms`, `gitops`, `realm`, `authenticator`. The Makefile and Forever Control run it (`go run ./cmd/forever`); `docs/cli.md` has every command |
 | `terraform/` | The cluster, node groups, RDS, ECR, data bucket, GitHub OIDC roles |
@@ -57,8 +57,8 @@ Some names have defaults: `site.defaults.env` in this repo holds this deployment
 `SITE_LOGIN_NAMESPACE`, and the realm groups', `SITE_LIVE_GROUP`, `SITE_PTR_GROUP`, `SITE_LTR_GROUP`). A key set in
 your `site.env` wins; one left out keeps the default. The Makefile, terraform (through `make tf-plan` / `tf-apply`) and
 `forever gitops` all read it. So far the login, the website, the admin page, the bots' rights, `rds-init` and the
-local cluster follow these names, and so do the realm groups ("Your realms"). The hand-written compose files
-(`compose/forever.yml`, `compose/ltr.yml`) still name this deployment's realm groups.
+local cluster follow these names, and so do the realm groups ("Your realms") and the kind-compose projects
+("kind-compose").
 
 ### Your realms
 
@@ -247,7 +247,9 @@ there, and `make tf-apply` gives CloudFront the same value, so the website count
 - **Players:** who is on the live realm the website manages; kick, ban, message everyone, and restart with a countdown the
   server itself gives in chat (same version and settings: a deploy or a settings change still needs its own restart).
 - **Versions:** what `origin/main` pins for each realm, the login server, the website and the launcher, next to what is
-  released. Choosing other releases, newer or older, opens a pull request once their images are in the registry. Going back
+  released. Choosing other releases, newer or older, opens a pull request once their images are in the registry: on your
+  site repo for a realm's (its `realms/<group>/<ruleset>/versions.env`, with `gitops/` written again), here for the
+  rest. Going back
   does not undo what a newer server changed in the databases.
 - **Deploy:** the make targets above. It shows a target's diff, then applies it.
 - **Accounts:** find an account and set its level, on every realm or one. Needs a website with `/api/admin/accounts`
@@ -272,10 +274,15 @@ in `app/src-tauri` adds the checks against the real clusters, which only read.
 For the layout with realm groups (`realms/<group>/<ruleset>/`); a new group also needs Terraform and an address, and is
 made by hand. The app does each step on **Realms** and **Deploy**; `go run ./cmd/forever realm` is the same thing in a terminal (`docs/cli.md`).
 
+The pull request is on your **site repo** (`SITE_DIR`), since the realm list is yours: in a worktree of it at `origin/main`,
+the app runs `forever realm add` or `remove -site=<worktree>`, then `forever gitops write -site=<worktree>`, both with the
+ForeverDeploy commit the site already vendors (`gitops/ForeverDeploy`, which the pull request leaves where it is). It
+needs `gh` signed in with rights to open pull requests there.
+
 | | Add | Remove |
 |---|---|---|
 | 1. Pull request | **Add realm**: `forever realm add --type pvp --name "…" GROUP/RULESET`. It chooses the realm id, the port and the database names, and says whether the group's node has room | **Remove**: `forever realm remove GROUP/RULESET` |
-| 2. After the merge | **Update checkout**, then **Create databases**: `forever realm databases --context … GROUP/RULESET` | **Update checkout**, then deploy the group (closes its port) |
+| 2. After the merge | Pull your site, then **Create databases**: `forever realm databases --context … GROUP/RULESET` | Pull your site, then deploy the group (closes its port) |
 | 3. In the cluster | deploy the group (opens its port), then the realm | **Delete from cluster**: `forever realm retire --context … GROUP/RULESET` (`--dry-run` only says what) |
 
 A new realm is seen by administrators only (`REALM_SECURITY=3`) until you set it to `0`; taking the line out does not open it.
@@ -456,8 +463,8 @@ realms"). `forever realm add -site=<site>` makes one and `forever realm remove -
 alone; commit the site repo, then `make gitops`. Its kustomization is written from it by `forever realms`, together
 with its group's namespace, game NLB (one port per realm, in `WORLD_PORT` order) and the website's rights there: into
 `build/bases/`, which every render, diff and apply writes again first, and into the site's `gitops/bases/` by `make
-gitops`. Never edit either by hand. (Forever Control's Realms page does not open the site repo's pull request yet: it
-says the commands to run instead.)
+gitops`. Never edit either by hand. Forever Control's Realms page does all of it in one pull request on the site repo
+("Adding and removing a ruleset").
 
 The history below is from the single-realm days; a second realm of the same flavor needed, in this order:
 
@@ -490,8 +497,8 @@ projects, each with its own compose file and its own kind-compose file:
 
 | Project | Compose file | Runs | Targets |
 |---|---|---|---|
-| `forever` (`KC_PROJECT=forever`, the default) | `compose/forever.yml` | the login, live (normal, pvp, rp) and the PTR (normal, pvp, rp; locally normal alone) | `eks` (the remote cluster, namespace `forever-compose`), `local` (namespace `forever`) |
-| `forever-ltr` (`KC_PROJECT=ltr`) | `compose/ltr.yml` | the LTR: its own login and its normal realm (pvp, rp on request) | `local` only (namespace `forever-ltr`) |
+| `forever` (`KC_PROJECT=forever`, the default) | `compose/forever.yml` | the login, the live group and the PTR group (locally the PTR's normal alone) | `eks` (the remote cluster, namespace `forever-compose`), `local` (namespace `forever`) |
+| `forever-ltr` (`KC_PROJECT=ltr`) | `compose/ltr.yml` | the LTR group: its own login and its normal realm (pvp, rp on request) | `local` only (namespace `forever-ltr`) |
 
 **Rulesets.** On this machine the PTR and the LTR run their normal realm alone; their pvp and rp are for testing more
 than one realm, and are compose profiles (`ptr-pvp`, `ptr-rp`, `ltr-pvp`, `ltr-rp`) that `PTR_RULESETS` and
@@ -508,9 +515,11 @@ Both put `compose/shared.yml` (game data and its sync, the bots' model) first, a
 server, bot-bridge) extend `compose/templates.yml`. Nothing about a realm is copied into compose: its settings are its
 `realm.env` (`env_file`, rendered with your site's values into `build/env/`), its `worldserver.conf` a config of its
 own, and its image tags its `versions.env` (as `<GROUP>_<RULESET>_WORLDSERVER_TAG`, `build/env/realm-tags.env`).
-A group's pvp and rp world servers start once its normal one is listening, so they never race it for the shared
-databases' updates (#53). Adding a ruleset with `forever realm` also means adding its services, config, bridge volume
-and realm id to the project's compose file.
+A group's other world servers start once its first one (in `WORLD_PORT` order, `normal` here) is listening, so they
+never race it for the shared databases' updates (#53). The compose files are written from your realm list by
+`make kc-render` (`forever compose`), so a ruleset added with `forever realm` is in them at the next render. A realm's
+services and keys are named for its group less the prefix the groups share and its ruleset (`world-ptr-pvp`,
+`PTR_PVP_WORLDSERVER_TAG`). `PTR_RULESETS` and `LTR_RULESETS` still expect the first realm to be named `normal`.
 
 The **eks** target is for `make kc-dry-run` alone: moving the remote deployment from the kustomize objects to compose
 is not decided, so `kc-up` and `kc-down` refuse it. Its load balancer is a new one (`forever-compose`), never an

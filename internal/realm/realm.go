@@ -349,7 +349,7 @@ func (t *Tool) Plan(w Wish) (Plan, error) {
 		port++
 	}
 	// the live group's realms' databases are characters_<ruleset>; another group's add its name, less what it shares
-	// with the live group's (the defaults' wow-forever-ptr: characters_ptr_<ruleset>)
+	// with the live group's (live group acme-live, group acme-ptr: characters_ptr_<ruleset>)
 	part := group
 	if prefix, ok := strings.CutSuffix(t.LiveGroup, "live"); ok && prefix != "" {
 		part = strings.ReplaceAll(part, prefix, "")

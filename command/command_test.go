@@ -29,6 +29,7 @@ var optionsOf = map[string]any{
 	cmdRealmDBs:      RealmClusterOptions{},
 	cmdRealmRetire:   RealmClusterOptions{},
 	cmdAuthenticator: AuthenticatorOptions{},
+	cmdCompose:       ComposeOptions{},
 }
 
 func command(t *testing.T, name string) cli.Command {
@@ -215,5 +216,34 @@ func TestAWriteThatFailsIsKept(t *testing.T) {
 	m.say("one")
 	if m.unwritten == nil || *m.unwritten == nil {
 		t.Fatal("a failed write was let go")
+	}
+}
+
+// The authenticator's namespace is the site's login namespace, else the default's.
+func TestAuthenticatorNamespaceIsTheSites(t *testing.T) {
+	root := t.TempDir()
+	if err := os.WriteFile(
+		filepath.Join(root, "site.defaults.env"),
+		[]byte("SITE_LOGIN_NAMESPACE=default-login\n"),
+		0o600,
+	); err != nil {
+		t.Fatal(err)
+	}
+	c := &AuthenticatorCommand{Meta: Meta{root: root}}
+	t.Setenv("SITE_DIR", "")
+	if ns, err := c.loginNamespace(); err != nil || ns != "default-login" {
+		t.Errorf("without a site: %q, %v", ns, err)
+	}
+	site := t.TempDir()
+	if err := os.WriteFile(
+		filepath.Join(site, "site.env"),
+		[]byte("SITE_LOGIN_NAMESPACE=acme-login\n"),
+		0o600,
+	); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("SITE_DIR", site)
+	if ns, err := c.loginNamespace(); err != nil || ns != "acme-login" {
+		t.Errorf("with a site: %q, %v", ns, err)
 	}
 }
