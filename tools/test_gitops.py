@@ -42,7 +42,7 @@ class Overlay(unittest.TestCase):
     def test_every_other_token_is_a_patch_that_tests_for_it_first(self):
         out = gitops.overlay([configmap(DB_HOST='SITE_DB_HOST', ADDR='tcp:SITE_DB_HOST:3306', PLAIN='x')], '../../x', SITE, {})
         ops = json.loads(gitops.run('yq', '-o=json', '.', stdin=out['patches'][0]['patch']))
-        self.assertEqual(out['patches'][0]['target'], {'kind': 'ConfigMap', 'name': 'forever-env-normal'})
+        self.assertEqual(out['patches'][0]['target'], {'kind': 'ConfigMap', 'name': 'forever-env-normal', 'namespace': 'g'})
         self.assertEqual(ops, [
             {'op': 'test', 'path': '/data/DB_HOST', 'value': 'SITE_DB_HOST'}, {'op': 'replace', 'path': '/data/DB_HOST', 'value': 'db.example'},
             {'op': 'test', 'path': '/data/ADDR', 'value': 'tcp:SITE_DB_HOST:3306'}, {'op': 'replace', 'path': '/data/ADDR', 'value': 'tcp:db.example:3306'}])
@@ -61,6 +61,41 @@ class Overlay(unittest.TestCase):
     def test_a_value_missing_from_site_env_is_refused(self):
         with self.assertRaisesRegex(gitops.Refused, 'SITE_DATA_BUCKET'):
             gitops.overlay([configmap(B='SITE_DATA_BUCKET')], '.', SITE, {})
+
+    def test_one_name_in_two_namespaces_is_patched_in_each_alone(self):
+        roles = [{'apiVersion': 'v1', 'kind': 'Role', 'metadata': {'name': 'admin', 'namespace': ns}, 'x': 'SITE_DB_HOST'} for ns in ('a', 'b')]
+        out = gitops.overlay(roles, '.', SITE, {})
+        self.assertEqual([p['target'] for p in out['patches']], [{'kind': 'Role', 'name': 'admin', 'namespace': 'a'}, {'kind': 'Role', 'name': 'admin', 'namespace': 'b'}])
+        self.assertNotIn('namespace', out)
+
+    def test_an_app_in_one_token_namespace_takes_it_from_the_namespace_field(self):
+        site = {**SITE, 'SITE_LOGIN_NAMESPACE': 'acme-login'}
+        binding = {'apiVersion': 'v1', 'kind': 'RoleBinding', 'metadata': {'name': 'web', 'namespace': 'SITE_LOGIN_NAMESPACE'},
+                   'subjects': [{'kind': 'ServiceAccount', 'name': 'web', 'namespace': 'SITE_LOGIN_NAMESPACE'}]}
+        env = {**configmap(DB_HOST='SITE_DB_HOST'), 'metadata': {'name': 'env', 'namespace': 'SITE_LOGIN_NAMESPACE'}}
+        out = gitops.overlay([binding, env], '.', site, {})
+        self.assertEqual(out['namespace'], 'acme-login')
+        # the binding needs no patch at all; the ConfigMap's is for its data alone, found without a namespace
+        self.assertEqual([p['target'] for p in out['patches']], [{'kind': 'ConfigMap', 'name': 'env'}])
+        ops = json.loads(gitops.run('yq', '-o=json', '.', stdin=out['patches'][0]['patch']))
+        self.assertEqual([o['path'] for o in ops], ['/data/DB_HOST', '/data/DB_HOST'])
+
+    def test_site_env_wins_over_the_defaults(self):
+        with tempfile.TemporaryDirectory() as d:
+            site_dir, root = Path(d) / 'site', Path(d) / 'repo'
+            site_dir.mkdir(), root.mkdir()
+            (root / 'site.defaults.env').write_text('# names\nSITE_LOGIN_NAMESPACE=default-login\nSITE_LIVE_GROUP=default-live\n')
+            (site_dir / 'site.env').write_text('SITE_LIVE_GROUP=acme-live\nSITE_DB_HOST=db.example\n')
+            self.assertEqual(gitops.site_values(site_dir, root),
+                             {'SITE_LOGIN_NAMESPACE': 'default-login', 'SITE_LIVE_GROUP': 'acme-live', 'SITE_DB_HOST': 'db.example'})
+
+    def test_this_repos_defaults_are_its_own_names(self):
+        with tempfile.TemporaryDirectory() as d:
+            (Path(d) / 'site.env').write_text('')
+            names = gitops.site_values(Path(d))
+        self.assertEqual({k: names[k] for k in ('SITE_LOGIN_NAMESPACE', 'SITE_LIVE_GROUP', 'SITE_PTR_GROUP', 'SITE_LTR_GROUP')},
+                         {'SITE_LOGIN_NAMESPACE': 'wow-forever-login', 'SITE_LIVE_GROUP': 'wow-forever-live',
+                          'SITE_PTR_GROUP': 'wow-forever-ptr', 'SITE_LTR_GROUP': 'wow-forever-ltr'})
 
 
 class Stages(unittest.TestCase):

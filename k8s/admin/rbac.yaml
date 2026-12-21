@@ -5,7 +5,7 @@
 # in kube-system or the login's own namespace, and no Secrets anywhere.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
-metadata: { name: forever-admin, namespace: wow-forever-live }
+metadata: { name: forever-admin, namespace: SITE_LIVE_GROUP }
 rules:
   - { apiGroups: ["apps"], resources: ["deployments"], verbs: ["get", "list", "patch"] }
   - { apiGroups: [""], resources: ["pods"], verbs: ["get", "list"] }
@@ -13,13 +13,13 @@ rules:
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
-metadata: { name: forever-admin, namespace: wow-forever-live }
-subjects: [{ kind: ServiceAccount, name: forever-admin, namespace: wow-forever-login }]
+metadata: { name: forever-admin, namespace: SITE_LIVE_GROUP }
+subjects: [{ kind: ServiceAccount, name: forever-admin, namespace: SITE_LOGIN_NAMESPACE }]
 roleRef: { apiGroup: rbac.authorization.k8s.io, kind: Role, name: forever-admin }
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
-metadata: { name: forever-admin, namespace: wow-forever-ptr }
+metadata: { name: forever-admin, namespace: SITE_PTR_GROUP }
 rules:
   - { apiGroups: ["apps"], resources: ["deployments"], verbs: ["get", "list", "patch"] }
   - { apiGroups: [""], resources: ["pods"], verbs: ["get", "list"] }
@@ -27,8 +27,8 @@ rules:
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
-metadata: { name: forever-admin, namespace: wow-forever-ptr }
-subjects: [{ kind: ServiceAccount, name: forever-admin, namespace: wow-forever-login }]
+metadata: { name: forever-admin, namespace: SITE_PTR_GROUP }
+subjects: [{ kind: ServiceAccount, name: forever-admin, namespace: SITE_LOGIN_NAMESPACE }]
 roleRef: { apiGroup: rbac.authorization.k8s.io, kind: Role, name: forever-admin }
 ---
 apiVersion: rbac.authorization.k8s.io/v1
@@ -41,7 +41,7 @@ rules:
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
 metadata: { name: forever-admin, namespace: argocd }
-subjects: [{ kind: ServiceAccount, name: forever-admin, namespace: wow-forever-login }]
+subjects: [{ kind: ServiceAccount, name: forever-admin, namespace: SITE_LOGIN_NAMESPACE }]
 roleRef: { apiGroup: rbac.authorization.k8s.io, kind: Role, name: forever-admin }
 ---
 apiVersion: rbac.authorization.k8s.io/v1
@@ -56,5 +56,5 @@ rules:
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
 metadata: { name: forever-admin, namespace: forever-releases }
-subjects: [{ kind: ServiceAccount, name: forever-admin, namespace: wow-forever-login }]
+subjects: [{ kind: ServiceAccount, name: forever-admin, namespace: SITE_LOGIN_NAMESPACE }]
 roleRef: { apiGroup: rbac.authorization.k8s.io, kind: Role, name: forever-admin }

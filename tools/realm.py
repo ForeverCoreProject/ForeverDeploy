@@ -13,6 +13,7 @@ In a cluster:
 """
 import argparse
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -21,7 +22,14 @@ import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-LOGIN = 'wow-forever-login'          # the namespace with the login's settings and database secrets
+def _default(key):
+    """A name from site.defaults.env (the Makefile and Forever Control pass a site's own through the environment)."""
+    found = re.search(rf'^{key}=(.*)$', (ROOT / 'site.defaults.env').read_text(), re.M)
+    return found.group(1).strip()
+
+
+# the namespace with the login's settings and database secrets
+LOGIN = os.environ.get('SITE_LOGIN_NAMESPACE') or _default('SITE_LOGIN_NAMESPACE')
 TYPES = ('pve', 'pvp', 'rp', 'rppvp')
 CARDS = {'pve': 'Normal', 'pvp': 'PvP', 'rp': 'Roleplay', 'rppvp': 'Roleplay'}     # the game's ruleset cards (ForeverCore docker/README.md)
 RESERVED_IDS = {71, 72, 73}          # an auth update of the server deletes these

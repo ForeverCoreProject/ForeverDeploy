@@ -234,3 +234,15 @@ variable "web_origin_secret" {
   default     = ""
   sensitive   = true
 }
+
+variable "live_group" {
+  description = "The live realm group's namespace (site.env SITE_LIVE_GROUP, site.defaults.env otherwise; the Makefile passes it)."
+  type        = string
+  default     = "wow-forever-live"
+}
+
+variable "ptr_group" {
+  description = "The PTR realm group's namespace (site.env SITE_PTR_GROUP, site.defaults.env otherwise; the Makefile passes it)."
+  type        = string
+  default     = "wow-forever-ptr"
+}

@@ -1,6 +1,6 @@
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
-namespace: wow-forever-login
+namespace: SITE_LOGIN_NAMESPACE
 labels:
   - pairs: { app.kubernetes.io/part-of: forever, app.kubernetes.io/component: admin }
     includeTemplates: true
@@ -29,7 +29,7 @@ patches:
             containers:
               - name: admin
                 env:
-                  - { name: ADMIN_GROUPS, value: "wow-forever-live,wow-forever-ptr" }
+                  - { name: ADMIN_GROUPS, value: "SITE_LIVE_GROUP,SITE_PTR_GROUP" }
                   # behind CloudFront (k8s/admin-edge): sign-in limits count each visitor, and cookies are Secure over
                   # HTTPS while a port-forward on http://localhost still works. The header is trusted because the page
                   # has no other way in from outside: the admin ALB admits CloudFront alone, and without it there is none.

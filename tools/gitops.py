@@ -43,6 +43,12 @@ def read_env(path):
     return dict(line.split('=', 1) for line in lines if line and not line.startswith('#') and '=' in line)
 
 
+def site_values(site_dir, root=ROOT):
+    """site.env over site.defaults.env (the names a site may choose), as the Makefile reads them."""
+    defaults = root / 'site.defaults.env'
+    return {**(read_env(defaults) if defaults.exists() else {}), **read_env(site_dir / 'site.env')}
+
+
 def render(path):
     """The objects a kustomization gives, as `make` renders it."""
     text = run('kubectl', 'kustomize', '--load-restrictor', 'LoadRestrictionsNone', str(path))
@@ -94,8 +100,16 @@ def apps(root=ROOT, site=None):
 def overlay(objects, base, site, kept):
     """The kustomization for one app; `kept`: image -> tag, the server versions Kargo put there."""
     images, patches = {}, []
+    # An app whose objects all sit in one namespace that is a token (SITE_LOGIN_NAMESPACE) gets it from kustomize's
+    # namespace field, as its base did, rather than from patches: the namespace transformer moves the ServiceAccount
+    # subjects of its bindings along, which a patch cannot test for (kustomize holds such a subject at the base's own
+    # original namespace until it writes the output).
+    spaces = {o['metadata']['namespace'] for o in objects if o['metadata'].get('namespace')}
+    moved = next(iter(spaces)) if len(spaces) == 1 and TOKEN.fullmatch(next(iter(spaces))) else None
     for obj in objects:
-        target = {'kind': obj['kind'], 'name': obj['metadata']['name']}
+        # by namespace too: an app may hold one name in several namespaces (the admin page's Role in each realm group)
+        space = obj['metadata'].get('namespace')
+        target = {'kind': obj['kind'], 'name': obj['metadata']['name'], **({'namespace': space} if space and not moved else {})}
         if obj['kind'] == 'Job':        # one-shots, run by hand (make realm-jobs, bots-jobs): never part of a deploy
             gone = {'apiVersion': obj['apiVersion'], 'kind': 'Job', 'metadata': {k: obj['metadata'][k] for k in ('name', 'namespace') if k in obj['metadata']}, '$patch': 'delete'}
             patches.append({'patch': to_yaml(gone)})
@@ -103,6 +117,8 @@ def overlay(objects, base, site, kept):
         ops = []
         for pointer, text in strings(obj):
             if not TOKEN.search(text):
+                continue
+            if moved and text == moved and re.fullmatch(r'/metadata/namespace|/subjects/\d+/namespace', pointer):
                 continue
             if re.search(r'/(initContainers|containers)/\d+/image$', pointer):
                 name, tag = split_image(text)
@@ -112,6 +128,8 @@ def overlay(objects, base, site, kept):
         if ops:
             patches.append({'target': target, 'patch': to_yaml(ops)})
     out = {'apiVersion': 'kustomize.config.k8s.io/v1beta1', 'kind': 'Kustomization', 'resources': [base]}
+    if moved:
+        out['namespace'] = fill(moved, site)
     if images:
         out['images'] = [images[name] for name in sorted(images)]
     if patches:
@@ -249,7 +267,6 @@ def github(url):
 
 def write(args):
     site_dir = Path(args.site).expanduser()
-    site = read_env(site_dir / 'site.env')
     ref = run('git', 'rev-parse', args.ref + '^{commit}').strip()
     if not run('git', 'branch', '-r', '--contains', ref).strip():
         raise Refused(f'{ref[:7]} is not pushed: Argo CD could not fetch it')
@@ -257,6 +274,7 @@ def write(args):
     repo = f"https://github.com/{github(run('git', 'remote', 'get-url', 'origin', cwd=site_dir))}.git"
     out, files, applications, stages = site_dir / 'gitops', {}, [], {}
     tree = pin(site_dir, f'https://github.com/{this}.git', ref)
+    site = site_values(site_dir, tree)
     for app, path in apps(tree, site).items():
         objects = render(tree / path)
         target = out / 'apps' / app / 'kustomization.yaml'
@@ -270,7 +288,7 @@ def write(args):
         stage = stage_of(app) if servers else None
         if stage:
             stages.setdefault(stage, {})[app] = servers
-        namespace = next(o['metadata']['namespace'] for o in objects if o['metadata'].get('namespace'))
+        namespace = fill(next(o['metadata']['namespace'] for o in objects if o['metadata'].get('namespace')), site)
         applications.append(application(app, namespace, repo, stage))
     files[out / 'argocd.yaml'] = documents([argocd_project(repo)] + applications)
     files[out / 'kargo.yaml'] = documents(kargo(stages, repo, site['SITE_REGISTRY']))
@@ -289,7 +307,8 @@ def untagged(text):
 
 def check(args):
     site_dir = Path(args.site).expanduser()
-    site = read_env(site_dir / 'site.env')
+    pinned = site_dir / SUBMODULE
+    site = site_values(site_dir, pinned if pinned.exists() else ROOT)
     found = sorted((site_dir / 'gitops' / 'apps').glob('*/kustomization.yaml'))
     if not found:
         raise Refused('no overlays there: run write first')
@@ -297,7 +316,8 @@ def check(args):
     for path in found:
         base = json.loads(run('yq', '-o=json', '.', str(path)))['resources'][0]
         made = [o for o in render(path.parent / base) if o['kind'] != 'Job']
-        key = lambda o: (o['kind'], o['metadata'].get('namespace', ''), o['metadata']['name'])
+        # by namespace as deployed: a base's namespace may still be a token (SITE_LOGIN_NAMESPACE)
+        key = lambda o: (o['kind'], fill(o['metadata'].get('namespace', ''), site), o['metadata']['name'])
         want = [untagged(fill(json.dumps(o, sort_keys=True), site)) for o in sorted(made, key=key)]
         have = [untagged(json.dumps(o, sort_keys=True)) for o in sorted(render(path.parent), key=key)]
         same = want == have and bool(want)
