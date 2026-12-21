@@ -37,5 +37,5 @@ To make it live, in order:
    `REALM=wow-cata-classic/normal`, apply both, then `make realm-jobs REALM=wow-cata-classic` copies the game data. Commit the site, and `make
    gitops` where Argo CD deploys it.
 7. **The launcher.** `website/games.json` lists the games the launcher offers. What the launcher needs for this
-   flavor's client (its own address and login, accounts on its own auth database) is blairham/ForeverLauncher#68; add
+   flavor's client (its own address and login, accounts on its own auth database) is TrinityForeverCore/ForeverLauncher#68; add
    the entry, `"enabled": true`, only once that is done and the realm is up.

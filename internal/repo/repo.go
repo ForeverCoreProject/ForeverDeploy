@@ -11,7 +11,7 @@ import (
 )
 
 // Module is this repository's Go module, which marks its root.
-const Module = "github.com/blairham/ForeverDeploy"
+const Module = "github.com/TrinityForeverCore/ForeverDeploy"
 
 // Root is the checkout the current directory is in: the nearest directory up from it whose go.mod is this module's.
 func Root() (string, error) {

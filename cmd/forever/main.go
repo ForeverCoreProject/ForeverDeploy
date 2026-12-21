@@ -5,7 +5,7 @@ package main
 import (
 	"os"
 
-	"github.com/blairham/ForeverDeploy/command"
+	"github.com/TrinityForeverCore/ForeverDeploy/command"
 )
 
 func main() { os.Exit(command.Run(os.Args[1:])) }

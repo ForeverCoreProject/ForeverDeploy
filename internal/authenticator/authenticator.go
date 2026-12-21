@@ -23,7 +23,7 @@ import (
 	"os/exec"
 	"strings"
 
-	"github.com/blairham/ForeverDeploy/internal/value"
+	"github.com/TrinityForeverCore/ForeverDeploy/internal/value"
 )
 
 // Step is a code's lifetime in seconds.

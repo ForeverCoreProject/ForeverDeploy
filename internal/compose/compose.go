@@ -23,7 +23,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/blairham/ForeverDeploy/internal/realms"
+	"github.com/TrinityForeverCore/ForeverDeploy/internal/realms"
 )
 
 // The two projects' files.

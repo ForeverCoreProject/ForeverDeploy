@@ -9,7 +9,7 @@ import (
 	"github.com/hashicorp/cli"
 	flags "github.com/jessevdk/go-flags"
 
-	"github.com/blairham/ForeverDeploy/internal/repo"
+	"github.com/TrinityForeverCore/ForeverDeploy/internal/repo"
 )
 
 // Meta is embedded in every command: the UI and the streams.
