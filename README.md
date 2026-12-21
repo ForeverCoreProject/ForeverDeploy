@@ -24,12 +24,13 @@ the buckets and the AWS profile live in your own `site.env`, and the passwords i
 | `website/games.json` | The games the launcher offers (one per flavor) and how it finds each client; `enabled: false` hides one (`/api/games`) |
 | `website/launcher_news.json` | *(optional, not created yet)* The launcher's and website's news cards; absent = the built-in ones (see "News") |
 | `k8s/server/` | The server's manifests (`base`, generic `eks` overlay), vendored from ForeverCore's release branch (then named `eks`) |
-| `k8s/realms/<group>/<ruleset>/` | A realm as deployed: the world server plus that realm's and flavor's versions and settings. Written from `realms/` by `make realms` (`tools/realms.py`); never edited by hand |
+| `k8s/realms/<group>/<ruleset>/` | A realm as deployed: the world server plus that realm's and flavor's versions and settings. Written from `realms/` by `make realms` (`forever realms`); never edited by hand |
 | `k8s/web/` | The website: ForeverLauncher's `k8s/` at a pinned commit, plus everything in `website/` |
 | `k8s/login/` | The central login's shared parts: `login-db-tunnel`, the way in to the auth database for realms outside the cluster |
 | `k8s/jobs/` | One-shot Jobs run by hand (`rds-init`) |
 | `compose/` | The realms as compose services through kind-compose: `forever.yml` (login, live, PTR) and `ltr.yml` (the LTR) |
 | `app/` | Forever Control, the desktop app for server administrators (see "Forever Control") |
+| `cmd/forever/`, `command/`, `internal/` | `forever`, this checkout's own tools in Go: `realms`, `gitops`, `realm`, `authenticator`. The Makefile and Forever Control run it (`go run ./cmd/forever`); `docs/cli.md` has every command |
 | `terraform/` | The cluster, node groups, RDS, ECR, data bucket, GitHub OIDC roles |
 | `shared/mysql-init/` | Database bootstrap for a local MySQL (compose `local-db` profile) |
 | `chaos/` | Fault tests of the website on a throwaway local kind cluster (`chaos/README.md`) |
@@ -54,7 +55,7 @@ set, so a placeholder never reaches the cluster. To start a new deployment: copy
 Some names have defaults: `site.defaults.env` in this repo holds this deployment's namespaces (the login's,
 `SITE_LOGIN_NAMESPACE`, and the realm groups', `SITE_LIVE_GROUP`, `SITE_PTR_GROUP`, `SITE_LTR_GROUP`). A key set in
 your `site.env` wins; one left out keeps the default. The Makefile, terraform (through `make tf-plan` / `tf-apply`) and
-`tools/gitops.py` all read it. So far the login, the website, the admin page, the bots' rights, `rds-init` and the
+`forever gitops` all read it. So far the login, the website, the admin page, the bots' rights, `rds-init` and the
 local cluster follow these names. The realm groups' own directories (`realms/`, `k8s/realms/`, `compose/`) still
 carry this deployment's names, until they move to the site repo (#42).
 
@@ -253,13 +254,13 @@ in `app/src-tauri` adds the checks against the real clusters, which only read.
 ### Adding and removing a ruleset
 
 For the layout with realm groups (`realms/<group>/<ruleset>/`); a new group also needs Terraform and an address, and is
-made by hand. The app does each step on **Realms** and **Deploy**; `tools/realm.py` is the same thing in a terminal.
+made by hand. The app does each step on **Realms** and **Deploy**; `go run ./cmd/forever realm` is the same thing in a terminal (`docs/cli.md`).
 
 | | Add | Remove |
 |---|---|---|
-| 1. Pull request | **Add realm**: `tools/realm.py add GROUP/RULESET --type pvp --name "…"`. It chooses the realm id, the port and the database names, and says whether the group's node has room | **Remove**: `tools/realm.py remove GROUP/RULESET` |
-| 2. After the merge | **Update checkout**, then **Create databases**: `tools/realm.py databases GROUP/RULESET --context …` | **Update checkout**, then deploy the group (closes its port) |
-| 3. In the cluster | deploy the group (opens its port), then the realm | **Delete from cluster**: `tools/realm.py retire GROUP/RULESET --context …` (`--dry-run` only says what) |
+| 1. Pull request | **Add realm**: `forever realm add --type pvp --name "…" GROUP/RULESET`. It chooses the realm id, the port and the database names, and says whether the group's node has room | **Remove**: `forever realm remove GROUP/RULESET` |
+| 2. After the merge | **Update checkout**, then **Create databases**: `forever realm databases --context … GROUP/RULESET` | **Update checkout**, then deploy the group (closes its port) |
+| 3. In the cluster | deploy the group (opens its port), then the realm | **Delete from cluster**: `forever realm retire --context … GROUP/RULESET` (`--dry-run` only says what) |
 
 A new realm is seen by administrators only (`REALM_SECURITY=3`) until you set it to `0`; taking the line out does not open it.
 Removing a realm deletes its world server, settings and bot chat data, and **never its databases**: the characters stay. Its id
@@ -384,7 +385,7 @@ addons and news serve every realm.
   account's realm list. The login reads only an account's level for **all** realms (`account_access.RealmID` -1), so an
   administrator of one realm alone does not see it. Its realm list entry points at its own address (127.0.0.1 for the local realm), so only the
   machine that runs it can play on it.
-- **Realm ids are unique across the login.** `tools/realm.py` chooses them; the LTR reuses live's (70, 75, 76) only
+- **Realm ids are unique across the login.** `forever realm` chooses them; the LTR reuses live's (70, 75, 76) only
   because it has a login of its own. Avoid 71–73, which an auth update deletes.
 - Bots on a second realm reuse the bot accounts the first realm created (ForeverCore adopts them), with their
   characters on that realm.
@@ -435,9 +436,9 @@ and volume are deleted. Bots use their built-in lines for those minutes; no worl
 ## Adding a realm
 
 A realm is a directory under `realms/<group>/<ruleset>/` (`realm.env`, `overrides/`, `versions.env`). Its kustomization
-under `k8s/realms/` is written from it by `tools/realms.py`, together with its group's namespace, game NLB (one port per
+under `k8s/realms/` is written from it by `forever realms`, together with its group's namespace, game NLB (one port per
 realm, in `WORLD_PORT` order) and the website's rights there: run `make realms` after adding, removing or renaming a
-realm directory by hand, or after changing its `WORLD_PORT`, `REALM_NAME` or `REALM_ID`. `tools/realm.py add` and
+realm directory by hand, or after changing its `WORLD_PORT`, `REALM_NAME` or `REALM_ID`. `forever realm add` and
 `remove` run it themselves. Never edit `k8s/realms/` by hand: every render, diff and apply checks it against
 `realms/` first and stops if they disagree.
 
@@ -491,7 +492,7 @@ server, bot-bridge) extend `compose/templates.yml`. Nothing about a realm is cop
 `realm.env` (`env_file`, rendered with your site's values into `build/env/`), its `worldserver.conf` a config of its
 own, and its image tags its `versions.env` (as `<GROUP>_<RULESET>_WORLDSERVER_TAG`, `build/env/realm-tags.env`).
 A group's pvp and rp world servers start once its normal one is listening, so they never race it for the shared
-databases' updates (#53). Adding a ruleset with `tools/realm.py` also means adding its services, config, bridge volume
+databases' updates (#53). Adding a ruleset with `forever realm` also means adding its services, config, bridge volume
 and realm id to the project's compose file.
 
 The **eks** target is for `make kc-dry-run` alone: moving the remote deployment from the kustomize objects to compose

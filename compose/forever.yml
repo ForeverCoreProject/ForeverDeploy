@@ -5,7 +5,7 @@
 #
 # Every realm here is a directory under realms/: its settings are that realm.env (env_file, rendered into build/env/ by
 # make kc-render), its worldserver.conf that overrides/worldserver.conf, its image tags that versions.env (as
-# <GROUP>_<RULESET>_WORLDSERVER_TAG, build/env/realm-tags.env). Adding a ruleset (tools/realm.py add) also means adding
+# <GROUP>_<RULESET>_WORLDSERVER_TAG, build/env/realm-tags.env). Adding a ruleset (forever realm add) also means adding
 # its two services, its config and its bridge volume here.
 #
 # The PTR's pvp and rp are behind the profiles ptr-pvp and ptr-rp: the Makefile turns on those PTR_RULESETS names. Its

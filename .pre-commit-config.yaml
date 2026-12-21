@@ -15,16 +15,41 @@ repos:
       - id: check-added-large-files
       - id: detect-private-key
 
+  # go.mod and .tool-versions must pin the same Go.
   - repo: https://github.com/blairham/pre-commit-hooks
     rev: v0.4.0
     hooks:
+      - id: check-go-version-sync
       - id: check-conflict-markers
+
+  # The forever command (cmd/forever). golangci-lint via the upstream hooks; keep `rev` in step with go.mod's `tool`
+  # block.
+  - repo: https://github.com/golangci/golangci-lint
+    rev: v2.14.0
+    hooks:
+      # Runs the formatters configured in .golangci.yml.
+      - id: golangci-lint-fmt
+      # `--new-from-rev HEAD`: reports what you just wrote, not the backlog.
+      - id: golangci-lint
+      # The same hook, asked the question a CI runner can answer: on a clean checkout `--new-from-rev HEAD` compares
+      # the tree with an identical HEAD and reports nothing. Manual stage: it never runs on a local commit.
+      - id: golangci-lint
+        alias: golangci-lint-new
+        name: golangci-lint (issues this change introduces)
+        stages: [manual]
+        args: [--new-from-merge-base=origin/main, --fix=false]
+
+  - repo: https://github.com/TekWizely/pre-commit-golang
+    rev: v1.0.0-rc.4
+    hooks:
+      - id: go-mod-tidy-repo
+      - id: go-fumpt-repo
 
   - repo: https://github.com/golangci/misspell
     rev: v0.8.0
     hooks:
       - id: misspell
-        args: [-locale, US, -error]
+        args: [-locale, US, -i, "importas", -error]   # importas: a linter's name (.golangci.yml)
         files: \.(md|ya?ml|tf)$
 
   - repo: https://github.com/antonbabenko/pre-commit-terraform

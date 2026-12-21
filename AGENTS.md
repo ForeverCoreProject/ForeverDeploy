@@ -30,6 +30,11 @@ README.md has the layout and the everyday commands; this file is the rules for c
 - **Forever Control (`app/`) enforces its rules in Rust** (`app/src-tauri/src/lib.rs`): every command but logging in starts
   with `admin(...)`, `To::Change` for anything that changes something. What a page hides is never the protection. Server text
   becomes text nodes, never `innerHTML`.
+- **The checkout's tools are Go, and only Go**: one command, `forever` (`cmd/forever`, `command/`, `internal/`;
+  `docs/cli.md`), which the Makefile and Forever Control run. No Python: what a container must work out goes in
+  POSIX shell. The one exception is not ours to change: `forever authenticator` hands the website's pod a few lines
+  for the website's own interpreter, the only program there with the login database's settings. `make docs` after
+  changing a command's help.
 - **No kind-compose cut-over** (`kcompose up` against the live cluster) without the maintainer's go-ahead on the day.
   `make kc-dry-run` is always safe.
 - **Terraform** runs only through `make tf-plan` / `make tf-apply` (they load the RDS password; a plan without it

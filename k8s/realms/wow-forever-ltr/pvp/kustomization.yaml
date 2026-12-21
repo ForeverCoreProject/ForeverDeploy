@@ -1,4 +1,4 @@
-# Written by tools/realms.py from realms/: change the realm there and run `make realms`.
+# Written by `forever realms` from realms/: change the realm there and run `make realms`.
 # Realm wow-forever-ltr/pvp: "LTR PvP", realm 75, world server world-pvp in namespace wow-forever-ltr, world port 8086.
 # Settings: flavors/forever/flavor.env and wow-forever-ltr/pvp/ in the realm list (realm.env, overrides/, versions.env).
 apiVersion: kustomize.config.k8s.io/v1beta1
