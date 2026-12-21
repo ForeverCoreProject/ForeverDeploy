@@ -102,15 +102,27 @@ variable "ecr_keep_images" {
 variable "github_repositories" {
   description = "GitHub repositories (owner/name) whose Actions may push to the ECR repositories, from any branch."
   type        = list(string)
-  default     = ["blairham/ForeverCore", "blairham/ForeverLauncher"]
+  # The projects are moving to the TrinityForeverCore organization. A move changes the owner id in a repository's
+  # immutable subject, so the new subjects are trusted before the move and the old ones are dropped after it.
+  # blairham/ForeverCore stays while the realms still build from it.
+  default = [
+    "blairham/ForeverCore",
+    "blairham/ForeverLauncher",
+    "TrinityForeverCore/ForeverCore",
+    "TrinityForeverCore/ForeverLauncher",
+    "TrinityForeverCore/BotBridge",
+  ]
 }
 
 variable "github_oidc_subjects" {
   description = "Each repository's OIDC subject prefix (its tokens' sub before \":ref:...\"). The repositories use the immutable subject, with owner and repository ids: gh api repos/<repo>/actions/oidc/customization/sub, field sub_claim_prefix."
   type        = map(string)
   default = {
-    "blairham/ForeverCore"     = "repo:blairham@5043780/ForeverCore@1493187857"
-    "blairham/ForeverLauncher" = "repo:blairham@5043780/ForeverLauncher@1495311160"
+    "blairham/ForeverCore"               = "repo:blairham@5043780/ForeverCore@1493187857"
+    "blairham/ForeverLauncher"           = "repo:blairham@5043780/ForeverLauncher@1495311160"
+    "TrinityForeverCore/ForeverCore"     = "repo:TrinityForeverCore@371947845/ForeverCore@1505930481"
+    "TrinityForeverCore/ForeverLauncher" = "repo:TrinityForeverCore@371947845/ForeverLauncher@1495311160" # the same repository id after the move
+    "TrinityForeverCore/BotBridge"       = "repo:TrinityForeverCore@371947845/BotBridge@1505966629"
   }
 }
 
