@@ -1,6 +1,8 @@
-//! Adding and removing rulesets: the repo's own `forever realm` (cmd/forever). A change to the repo is made in a worktree
-//! of its own at origin/main and ends as a pull request; nobody's checkout is touched, and nothing is deployed. versions.rs
-//! opens its pull requests the same way.
+//! Adding and removing rulesets: the repo's own `forever realm` (cmd/forever), on the site's realm list. The realm list
+//! is in the site repo now (ForeverDeploy #42): plan and the cluster steps run here, and adding or removing says how to
+//! do it in a terminal until this opens the site repo's pull request. `propose` makes a change to the repo in a worktree
+//! of its own at origin/main and ends it as a pull request; nobody's checkout is touched, and nothing is deployed.
+//! versions.rs opens its pull requests that way.
 
 use crate::run;
 use crate::site::Result;
@@ -77,37 +79,41 @@ impl Scratch {
     }
 }
 
-/// What adding it would choose: id, port, databases, and whether the cluster has room.
+/// `--site=<the site>`: the realm list the command reads is the site's (README, "Your realms").
+fn site_arg() -> Result<String> {
+    Ok(format!("--site={}", crate::site::site_dir()?.display()))
+}
+
+/// What adding it would choose: id, port, databases, and whether the cluster has room. Reads the site's realm list.
 pub async fn plan(repo: &Path, context: &str, wish: &Wish) -> Result<serde_json::Value> {
+    let site = site_arg()?;
     let scratch = Scratch::new(repo).await?;
     let mut args = wish.args("plan");
     args.insert(1, format!("--context={context}"));
+    args.insert(1, site);
     let answer = script(&scratch.dir, &args).await;
     scratch.remove().await;
     serde_json::from_str(&answer?).map_err(|e| e.to_string())
 }
 
-pub async fn add(repo: &Path, wish: &Wish) -> Result<String> {
-    let realm = wish.realm();
-    let seen = if wish.open { "every player" } else { "administrators only" };
-    let body = format!(
-        "Adds the ruleset `{realm}` (\"{}\", {}), seen by {seen}. Made by Forever Control with `forever realm add`.\n\n\
-         After the merge: update the checkout, create its databases (Realms), then deploy `{}` (its port) and `{realm}`.",
-        wish.name, wish.kind, wish.group
-    );
-    let branch = format!("realm-add-{}-{}", wish.group, wish.ruleset);
-    propose(repo, &branch, &format!("realms: add {realm}"), &body, async |dir: &Path| script(dir, &wish.args("add")).await.map(|_| ())).await
+/// The realm list moved to the site repo (ForeverDeploy #42): a ruleset is added or removed with a pull request there,
+/// which this app does not open yet. Until it does, it says how instead of opening one on ForeverDeploy.
+fn in_the_site(verb: &str, args: &str) -> Result<String> {
+    Err(format!(
+        "Rulesets are now {verb} in your site repo's realm list, and Forever Control cannot open that pull request yet. In a \
+         terminal, in this checkout: go run ./cmd/forever realm {args}, then commit the site repo, open its pull request, \
+         and run make gitops."
+    ))
 }
 
-pub async fn remove(repo: &Path, realm: &str) -> Result<String> {
-    let body = format!(
-        "Removes the ruleset `{realm}`. Made by Forever Control with `forever realm remove`.\n\n\
-         This stops nothing by itself. After the merge: update the checkout, deploy the group (its port closes), then delete \
-         the realm from the cluster (Realms). Its databases, with the characters, stay."
-    );
-    let args = ["remove".into(), "--".into(), realm.to_string()];
-    let branch = format!("realm-remove-{}", realm.replace('/', "-"));
-    propose(repo, &branch, &format!("realms: remove {realm}"), &body, async |dir: &Path| script(dir, &args).await.map(|_| ())).await
+pub async fn add(_repo: &Path, wish: &Wish) -> Result<String> {
+    let realm = wish.realm();
+    let open = if wish.open { " --open" } else { "" };
+    in_the_site("added", &format!("add --type={} --name=\"{}\"{open} {realm}", wish.kind, wish.name))
+}
+
+pub async fn remove(_repo: &Path, realm: &str) -> Result<String> {
+    in_the_site("removed", &format!("remove {realm}"))
 }
 
 /// Has `edit` change a worktree at origin/main and opens that as a pull request; returns its address.
@@ -139,9 +145,9 @@ fn address(said: &str) -> Option<String> {
     said.split_whitespace().find(|w| w.starts_with("https://github.com/") && w.contains("/pull/")).map(String::from)
 }
 
-/// `databases` or `retire`, in a cluster, from the checkout deploys run from.
+/// `databases` or `retire`, in a cluster, from the checkout deploys run from, with the site's realm list.
 pub async fn in_cluster(repo: &Path, context: &str, command: &str, realm: &str) -> Result<String> {
-    script(repo, &[command.into(), format!("--context={context}"), "--".into(), realm.into()]).await
+    script(repo, &[command.into(), site_arg()?, format!("--context={context}"), "--".into(), realm.into()]).await
 }
 
 /// Brings a clean checkout of main up to date.
@@ -192,30 +198,37 @@ mod tests {
         let identity = ["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null"];
         git(&repo, &[&identity[..], &["commit", "-qm", "x"]].concat()).await.unwrap();
         git(&repo, &["push", "-q", "origin", "HEAD:main"]).await.unwrap();
-        assert_eq!(add(&repo, &wish("PvP")).await.unwrap_err(), "No room for it.");
+        let w = wish("PvP");
+        let made = propose(&repo, "realm-add-live-pvp", "t", "b", async |dir: &Path| script(dir, &w.args("add")).await.map(|_| ())).await;
+        assert_eq!(made.unwrap_err(), "No room for it.");
         assert_eq!(git(&repo, &["worktree", "list"]).await.unwrap().lines().count(), 1);
         assert_eq!(git(&repo, &["status", "--porcelain"]).await.unwrap(), "");
         assert!(!git(&repo, &["branch", "-a"]).await.unwrap().contains("realm-add"));
         assert!(!git(&origin, &["branch"]).await.unwrap().contains("realm-add"));
     }
 
-    /// The whole way, on a clone with the realm groups' layout whose origin is a scratch repository, and a `gh` that only
-    /// prints an address: REALM_EDITOR_REPO=<clone> PATH=<its gh>:$PATH cargo test -- --ignored opens_pull_requests
+    /// Until it opens the site repo's pull request, adding and removing say how to do it by hand and change nothing.
+    #[tokio::test]
+    async fn adding_and_removing_point_at_the_site() {
+        let dir = tempfile::tempdir().unwrap();
+        let said = add(dir.path(), &wish("PvP")).await.unwrap_err();
+        assert!(said.contains("site repo") && said.contains("realm add --type=pvp --name=\"PvP\" live/pvp"), "{said}");
+        let said = remove(dir.path(), "live/pvp").await.unwrap_err();
+        assert!(said.contains("realm remove live/pvp"), "{said}");
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
+    }
+
+    /// A plan, on a clone with the realm groups' layout whose origin is a scratch repository, with the site of
+    /// SITE_DIR: REALM_EDITOR_REPO=<clone> SITE_DIR=<site> cargo test -- --ignored plans
     #[tokio::test]
     #[ignore]
-    async fn opens_pull_requests() {
+    async fn plans() {
         let repo = PathBuf::from(std::env::var("REALM_EDITOR_REPO").unwrap());
         assert!(!git(&repo, &["remote", "get-url", "origin"]).await.unwrap().contains("github.com"), "never a real origin");
         let before = git(&repo, &["rev-parse", "HEAD"]).await.unwrap();
         let wish = Wish { group: "wow-forever-ptr".into(), ruleset: "pvp".into(), kind: "pvp".into(), name: "PTR PvP".into(), source: "normal".into(), open: false };
         println!("{}", plan(&repo, crate::site::LOCAL, &wish).await.unwrap());
-        println!("{}", add(&repo, &wish).await.unwrap());
-        println!("{}", remove(&repo, "wow-forever-live/pvp").await.unwrap());
-        assert!(add(&repo, &wish).await.is_err(), "its branch is there already");
-        println!("{}", git(&repo, &["log", "--stat", "--format=%h %an %G? %s", "origin/main..origin/realm-add-wow-forever-ptr-pvp"]).await.unwrap());
-        println!("{}", git(&repo, &["diff", "--stat", "origin/main", "origin/realm-remove-wow-forever-live-pvp"]).await.unwrap());
         assert_eq!(git(&repo, &["rev-parse", "HEAD"]).await.unwrap(), before);
         assert_eq!(git(&repo, &["worktree", "list"]).await.unwrap().lines().count(), 1);
-        assert_eq!(git(&repo, &["branch", "--format=%(refname:short)"]).await.unwrap().trim(), "main");
     }
 }

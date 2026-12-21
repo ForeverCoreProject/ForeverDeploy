@@ -141,3 +141,52 @@ func Parts(path string, n int) []string {
 	}
 	return parts[len(parts)-n:]
 }
+
+// RealmList is the realm list a site deploys: its own realms/ when it has one, else this checkout's (root's) example.
+// fromSite says which.
+func RealmList(siteDir, root string) (dir string, fromSite bool) {
+	if siteDir != "" {
+		mine := filepath.Join(siteDir, "realms")
+		if info, err := os.Stat(mine); err == nil && info.IsDir() {
+			return mine, true
+		}
+	}
+	return filepath.Join(root, "realms"), false
+}
+
+// SiteValues are a site's site.env, when it has one, over root's site.defaults.env (the names a site may choose).
+func SiteValues(root, siteDir string) (map[string]string, error) {
+	out, err := ReadEnv(filepath.Join(root, "site.defaults.env"))
+	if err != nil {
+		return nil, err
+	}
+	if siteDir == "" {
+		return out, nil
+	}
+	mine := filepath.Join(siteDir, "site.env")
+	if _, statErr := os.Stat(mine); statErr != nil {
+		return out, nil //nolint:nilerr // a site folder without its site.env yet: the defaults
+	}
+	site, err := ReadEnv(mine)
+	if err != nil {
+		return nil, err
+	}
+	for k, v := range site {
+		out[k] = v
+	}
+	return out, nil
+}
+
+// SiteDir is the site a command works for: the one it was given, else SITE_DIR from the environment (the Makefile's),
+// else none. A leading "~/" is the home directory.
+func SiteDir(given string) string {
+	if given == "" {
+		given = os.Getenv("SITE_DIR")
+	}
+	if given == "~" || strings.HasPrefix(given, "~/") {
+		if home, err := os.UserHomeDir(); err == nil {
+			given = home + given[1:]
+		}
+	}
+	return given
+}

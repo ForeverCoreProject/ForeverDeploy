@@ -11,28 +11,33 @@ import (
 	"testing"
 	"time"
 
-	"github.com/blairham/ForeverDeploy/internal/realms"
 	"github.com/blairham/ForeverDeploy/internal/repo"
 	"github.com/blairham/ForeverDeploy/internal/value"
 )
 
 const lb = "  ports:\n    - { name: normal, port: 8095, targetPort: world-normal, protocol: TCP }\n"
 
+// A fixture is a ForeverDeploy checkout (root) and a site repo (site) whose realms/ is the realm list, each a git
+// repository of its own.
 type fixture struct {
 	t    *testing.T
 	tool *Tool
 	root string
+	site string
 }
 
 func setUp(t *testing.T) *fixture {
 	t.Helper()
-	f := &fixture{t: t, root: t.TempDir()}
+	f := &fixture{t: t, root: t.TempDir(), site: t.TempDir()}
 	f.tool = &Tool{
-		Root:  f.root,
-		Say:   func(string) {},
-		Login: "wow-forever-login",
-		Sleep: func(time.Duration) {},
-		Now:   time.Now,
+		Root:      f.root,
+		Realms:    filepath.Join(f.site, "realms"),
+		FromSite:  true,
+		Say:       func(string) {},
+		Login:     "wow-forever-login",
+		LiveGroup: "wow-forever-live",
+		Sleep:     func(time.Duration) {},
+		Now:       time.Now,
 	}
 	f.tool.Kubectl = func(string, string, ...string) (string, error) { return "", errors.New("no cluster in a test") }
 	f.tool.Check = func(string, string) error { return nil }
@@ -45,24 +50,32 @@ func setUp(t *testing.T) *fixture {
 		"REALM_ID=80\nREALM_NAME=PTR\nREALM_TYPE=pve\nREALM_GROUP=2\nWORLD_PORT=8095\nCHARACTERS_DB=characters_ptr\nWORLD_DB=world_ptr\nAUTH_UPDATES=0\n",
 	)
 	f.write("versions.env", "MYSQL_TAG=8.4\n")
-	if _, err := realms.Write(filepath.Join(f.root, "realms"), filepath.Join(f.root, "k8s/realms"), f.root); err != nil {
-		t.Fatal(err)
-	}
-	f.git("init", "-q")
+	f.write(".gitignore", "build/\n")
+	f.git(f.root, "init", "-q")
+	f.git(f.root, "add", "-A")
+	f.git(f.root, "commit", "-q", "-m", "checkout")
+	f.git(f.site, "init", "-q")
 	f.commit()
 	return f
 }
 
-func (f *fixture) write(path, text string) {
-	f.t.Helper()
-	if err := os.MkdirAll(filepath.Dir(filepath.Join(f.root, path)), 0o755); err != nil {
-		f.t.Fatal(err)
+func writeFile(t *testing.T, path, text string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(f.root, path), []byte(text), 0o644); err != nil {
-		f.t.Fatal(err)
+	if err := os.WriteFile(path, []byte(text), 0o644); err != nil {
+		t.Fatal(err)
 	}
 }
 
+// write writes a file of the checkout.
+func (f *fixture) write(path, text string) {
+	f.t.Helper()
+	writeFile(f.t, filepath.Join(f.root, path), text)
+}
+
+// read reads a file of the checkout.
 func (f *fixture) read(path string) string {
 	f.t.Helper()
 	b, err := os.ReadFile(filepath.Join(f.root, path))
@@ -72,13 +85,15 @@ func (f *fixture) read(path string) string {
 	return string(b)
 }
 
+// realm writes a group's normal realm into the site's realm list.
 func (f *fixture) realm(group, settings string) {
-	f.write("realms/"+group+"/normal/realm.env", settings)
-	f.write("realms/"+group+"/normal/versions.env", "WORLDSERVER_TAG=v1\n")
+	f.t.Helper()
+	writeFile(f.t, filepath.Join(f.site, "realms", group, "normal", "realm.env"), settings)
+	writeFile(f.t, filepath.Join(f.site, "realms", group, "normal", "versions.env"), "WORLDSERVER_TAG=v1\n")
 }
 
-// git runs git in the fixture as nobody in particular: no signing, no hooks, no user identity.
-func (f *fixture) git(args ...string) string {
+// git runs git in dir as nobody in particular: no signing, no hooks, no user identity.
+func (f *fixture) git(dir string, args ...string) string {
 	f.t.Helper()
 	cmd := exec.Command(
 		"git",
@@ -96,7 +111,7 @@ func (f *fixture) git(args ...string) string {
 			args...,
 		)...,
 	)
-	cmd.Dir = f.root
+	cmd.Dir = dir
 	cmd.Env = append(os.Environ(), "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_SYSTEM=/dev/null")
 	out, err := cmd.CombinedOutput()
 	if err != nil {
@@ -105,9 +120,10 @@ func (f *fixture) git(args ...string) string {
 	return string(out)
 }
 
+// commit commits the site.
 func (f *fixture) commit() {
-	f.git("add", "-A")
-	f.git("commit", "-q", "-m", "x")
+	f.git(f.site, "add", "-A")
+	f.git(f.site, "commit", "-q", "-m", "x")
 }
 
 func wish(realm string) Wish { return Wish{Realm: realm, Type: "pvp", Name: "PTR PvP"} }
@@ -144,7 +160,7 @@ func TestAdd(t *testing.T) {
 	); got != `[81, 8096, "characters_ptr_pvp"]` {
 		t.Errorf("id, port, characters = %s", got)
 	}
-	env := repo.Env(filepath.Join(f.root, "realms/wow-forever-ptr/pvp/realm.env"))
+	env := repo.Env(filepath.Join(f.site, "realms/wow-forever-ptr/pvp/realm.env"))
 	want := map[string]string{
 		"REALM_ID":       "81",
 		"REALM_TYPE":     "pvp",
@@ -160,21 +176,54 @@ func TestAdd(t *testing.T) {
 	if !maps.Equal(env, want) {
 		t.Errorf("realm.env\n got  %v\n want %v", env, want)
 	}
-	text := f.read("k8s/realms/wow-forever-ptr/pvp/kustomization.yaml")
+	// the kustomizations it checks the realm with, in the checkout's build/bases/
+	text := f.read("build/bases/wow-forever-ptr/pvp/kustomization.yaml")
 	if strings.Contains(text, "normal") {
 		t.Error("the new realm's kustomization names normal")
 	}
 	if !strings.Contains(text, "{ containerPort: 8096, name: world-pvp }") {
 		t.Error("the new realm's kustomization lacks its port")
 	}
+	here := filepath.Join(f.root, "build/bases/wow-forever-ptr/pvp")
+	mine := repo.Resolve(filepath.Join(f.site, "realms/wow-forever-ptr/pvp/realm.env"))
+	if rel, err := filepath.Rel(repo.Resolve(here), mine); err != nil || !strings.Contains(text, ", "+rel+"]") {
+		t.Errorf("the new realm's kustomization does not read the site's realm.env (%s):\n%s", rel, text)
+	}
 	if !strings.HasSuffix(
-		f.read("k8s/realms/wow-forever-ptr/game-lb.yaml"),
+		f.read("build/bases/wow-forever-ptr/game-lb.yaml"),
 		lb+"    - { name: pvp, port: 8096, targetPort: world-pvp, protocol: TCP }\n",
 	) {
 		t.Error("the group's load balancer lacks the new port, last")
 	}
-	if !strings.Contains(f.read("k8s/realms/wow-forever-ptr/rbac.yaml"), `"world-normal", "world-pvp"`) {
+	if !strings.Contains(f.read("build/bases/wow-forever-ptr/rbac.yaml"), `"world-normal", "world-pvp"`) {
 		t.Error("the website's rights lack the new world server")
+	}
+}
+
+// add and remove change the site's realm list and nothing in the checkout.
+func TestAddAndRemoveWriteInTheSiteAlone(t *testing.T) {
+	f := setUp(t)
+	f.add(wish("wow-forever-ptr/pvp"))
+	if status := f.git(f.root, "status", "--porcelain"); status != "" {
+		t.Errorf("add changed the checkout:\n%s", status)
+	}
+	if status := f.git(f.site, "status", "--porcelain"); status != "?? realms/wow-forever-ptr/pvp/\n" {
+		t.Errorf("add changed in the site:\n%s", status)
+	}
+	f.commit()
+	f.remove("wow-forever-ptr/pvp")
+	if status := f.git(f.root, "status", "--porcelain"); status != "" {
+		t.Errorf("remove changed the checkout:\n%s", status)
+	}
+	if status := f.git(
+		f.site,
+		"status",
+		"--porcelain",
+	); !strings.Contains(
+		status,
+		" D realms/wow-forever-ptr/pvp/realm.env",
+	) {
+		t.Errorf("remove did not take the realm out of the site:\n%s", status)
 	}
 }
 
@@ -182,8 +231,87 @@ func TestRemoveUndoesAdd(t *testing.T) {
 	f := setUp(t)
 	f.add(wish("wow-forever-ptr/pvp"))
 	f.remove("wow-forever-ptr/pvp")
-	if status := f.git("status", "--porcelain"); status != "" {
+	if status := f.git(f.site, "status", "--porcelain"); status != "" {
 		t.Errorf("left behind:\n%s", status)
+	}
+}
+
+// The checkout's example is never a realm list to change: without a site's own, plan, add and remove refuse.
+func TestTheExampleRealmListIsNeverChanged(t *testing.T) {
+	f := setUp(t)
+	writeFile(t, filepath.Join(f.root, "realms/wow-forever-ptr/normal/realm.env"), "REALM_ID=80\nWORLD_PORT=8095\n")
+	writeFile(t, filepath.Join(f.root, "site.defaults.env"), "SITE_LOGIN_NAMESPACE=wow-forever-login\n")
+	tool, err := New(f.root, t.TempDir(), func(string) {}) // a site with no realms/
+	if err != nil {
+		t.Fatal(err)
+	}
+	if tool.FromSite || tool.Realms != filepath.Join(f.root, "realms") {
+		t.Fatalf("realm list %s (the site's: %v), want the checkout's example", tool.Realms, tool.FromSite)
+	}
+	_, err = tool.Plan(wish("wow-forever-ptr/pvp"))
+	f.refused(err, "Your site has no realm list")
+	_, err = tool.Add(wish("wow-forever-ptr/pvp"))
+	f.refused(err, "Your site has no realm list")
+	_, err = tool.Remove("wow-forever-ptr/normal")
+	f.refused(err, "Your site has no realm list")
+	if _, err := os.Stat(filepath.Join(f.root, "realms/wow-forever-ptr/pvp")); err == nil {
+		t.Error("add wrote into the example")
+	}
+}
+
+// New takes the site's realm list, and its site.env's names over the defaults.
+func TestNewReadsTheSite(t *testing.T) {
+	f := setUp(t)
+	writeFile(t, filepath.Join(f.root, "site.defaults.env"),
+		"SITE_LOGIN_NAMESPACE=wow-forever-login\nSITE_LIVE_GROUP=wow-forever-live\n")
+	writeFile(t, filepath.Join(f.site, "site.env"), "SITE_LIVE_GROUP=acme-live\n")
+	t.Setenv("SITE_LOGIN_NAMESPACE", "")
+	tool, err := New(f.root, f.site, func(string) {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !tool.FromSite || tool.Realms != filepath.Join(f.site, "realms") {
+		t.Errorf("realm list %s (the site's: %v), want the site's", tool.Realms, tool.FromSite)
+	}
+	if tool.LiveGroup != "acme-live" || tool.Login != "wow-forever-login" {
+		t.Errorf("live group %q, login %q", tool.LiveGroup, tool.Login)
+	}
+}
+
+// A site's own live group names its databases as the defaults' does: the live group's take no group name, another
+// group's take its own less what it shares with the live group's.
+func TestASitesOwnGroupNamesItsDatabases(t *testing.T) {
+	f := setUp(t)
+	f.tool.LiveGroup = "acme-live"
+	f.realm("acme-live", "REALM_ID=90\nREALM_NAME=Acme\nREALM_TYPE=pve\nWORLD_PORT=8105\nCHARACTERS_DB=characters_x\n")
+	f.realm("acme-ptr", "REALM_ID=91\nREALM_NAME=Acme PTR\nREALM_TYPE=pve\nWORLD_PORT=8115\nAUTH_UPDATES=0\n")
+	for realm, want := range map[string]string{"acme-live/pvp": "characters_pvp", "acme-ptr/pvp": "characters_ptr_pvp"} {
+		w := wish(realm)
+		w.Name = "Acme " + strings.ReplaceAll(realm, "/", " ")
+		p, err := f.tool.Plan(w)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := p.String("characters"); got != want {
+			t.Errorf("%s: characters %s, want %s", realm, got, want)
+		}
+	}
+}
+
+// A realm removed while the realm list was still in the checkout keeps its id: the checkout's history counts too.
+func TestAnIDFromTheCheckoutsHistoryNeverComesBack(t *testing.T) {
+	f := setUp(t)
+	f.write("realms/wow-forever-ptr/old/realm.env", "REALM_ID=95\nCHARACTERS_DB=characters_ptr_pvp\n")
+	f.git(f.root, "add", "-A")
+	f.git(f.root, "commit", "-q", "-m", "a realm of old")
+	f.git(f.root, "rm", "-rq", "realms")
+	f.git(f.root, "commit", "-q", "-m", "realms moved to the site")
+	p, err := f.tool.Plan(wish("wow-forever-ptr/pvp"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := value.JSON([]any{mustGet(p, "id"), mustGet(p, "characters")}); got != `[96, "characters_ptr_pvp_96"]` {
+		t.Errorf("id, characters = %s", got)
 	}
 }
 
@@ -239,7 +367,7 @@ func TestWhatCannotBeRemoved(t *testing.T) {
 	f.refused(remove("wow-forever-ptr/normal"), "last realm")
 	f.add(wish("wow-forever-ptr/pvp"))
 	f.refused(remove("wow-forever-ptr/normal"), "first realm of")
-	f.refused(f.tool.Retire("wow-forever-ptr/pvp", Cluster{Context: "x", DryRun: true}), "still in this checkout")
+	f.refused(f.tool.Retire("wow-forever-ptr/pvp", Cluster{Context: "x", DryRun: true}), "still in the realm list")
 }
 
 func TestRoom(t *testing.T) {

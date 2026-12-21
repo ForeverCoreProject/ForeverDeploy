@@ -38,7 +38,7 @@ and each restart, in seconds since the cut. It runs the released server image wi
 databases (the server fills them on first start, about 4 minutes), and the website.
 
 ```sh
-chaos/world/run.sh 20s 90s            # bots on: the live realm's settings (REALM, default wow-forever-live/normal)
+chaos/world/run.sh 20s 90s            # bots on: the live realm's settings (REALM in REALMS_DIR; default the example's)
 BOTS=off chaos/world/run.sh 90s       # bots off
 ```
 

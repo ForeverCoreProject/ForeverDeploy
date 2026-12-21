@@ -66,7 +66,7 @@ services:
       - "8085:8085"
     volumes:
       - ${DATA_DIR:-./data}:/opt/trinitycore/data:ro
-      - ../realms/${REALM:-forever}/overrides:/opt/trinitycore/overrides:ro
+      - ../build/realms/${REALM:-forever}/overrides:/opt/trinitycore/overrides:ro
       - logs:/opt/trinitycore/logs
       - bridge:/opt/trinitycore/bridge
 
@@ -112,7 +112,7 @@ services:
       - "8081:8081"
     volumes:
       - ${CERTS_DIR:-./certs}:/opt/trinitycore/certs:ro
-      - ../realms/${REALM:-forever}/overrides:/opt/trinitycore/overrides:ro
+      - ../build/realms/${REALM:-forever}/overrides:/opt/trinitycore/overrides:ro
       - logs:/opt/trinitycore/logs
 
   # Game data extraction from the client: docker compose run --rm extractor

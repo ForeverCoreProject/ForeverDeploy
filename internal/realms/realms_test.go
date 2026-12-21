@@ -49,14 +49,85 @@ func read(t *testing.T, path string) string {
 	return string(b)
 }
 
-func TestThisReposK8sRealmsIsWhatItsRealmListMakes(t *testing.T) {
+// This repo's example realm list is what a site without one deploys: it must give every base, the login's and the
+// bots' too, under site.defaults.env's names.
+func TestThisReposExampleRealmListGivesEveryBase(t *testing.T) {
 	r := root(t)
-	found, err := Differences(filepath.Join(r, "realms"), filepath.Join(r, "k8s/realms"), r)
+	defaults, err := repo.ReadEnv(filepath.Join(r, "site.defaults.env"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(found) > 0 {
-		t.Errorf("k8s/realms/ is out of date: run make realms\n%s", strings.Join(found, "\n"))
+	live := defaults["SITE_LIVE_GROUP"]
+	out := t.TempDir()
+	made, err := Write(Options{Realms: filepath.Join(r, "realms"), Out: out, Root: r, LiveGroup: live})
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := make([]string, 0, len(made))
+	for _, f := range made {
+		rel, _ := filepath.Rel(repo.Resolve(out), f.Path)
+		found = append(found, rel)
+	}
+	for _, want := range []string{live + "/kustomization.yaml", live + "/normal/kustomization.yaml", "login/kustomization.yaml", "bots/kustomization.yaml"} {
+		if !slices.Contains(found, want) {
+			t.Errorf("the example gives no %s (it gives %q)", want, found)
+		}
+	}
+	if _, err := exec.LookPath("kubectl"); err != nil {
+		t.Skip("no kubectl")
+	}
+	for _, base := range []string{live, live + "/normal", "login", "bots"} {
+		if out, err := exec.Command("kubectl", "kustomize", "--load-restrictor", "LoadRestrictionsNone",
+			filepath.Join(out, base)).CombinedOutput(); err != nil {
+			t.Errorf("%s does not render: %v: %s", base, err, out)
+		}
+	}
+}
+
+// The login and the bots take the live group's first realm's settings, wherever the realm list is.
+func TestTheLoginAndTheBotsTakeTheLiveGroupsFirstRealm(t *testing.T) {
+	f := newFixture(t)
+	f.realm(t, "acme-live/pvp", "REALM_NAME=PvP\nWORLD_PORT=8086\nBOT_BRIDGE_MODEL=other\n")
+	f.realm(t, "acme-live/normal", "REALM_NAME=Acme\nWORLD_PORT=8085\nBOT_BRIDGE_MODEL=small:1b\n")
+	f.realm(t, "acme-ptr/normal", "REALM_NAME=PTR\nWORLD_PORT=8095\nBOT_BRIDGE_MODEL=ptr\n")
+	r := root(t)
+	o := Options{Realms: f.list, Out: f.out, Root: r, LiveGroup: "acme-live"}
+	if _, err := Write(o); err != nil {
+		t.Fatal(err)
+	}
+	login := read(t, filepath.Join(f.out, "login/kustomization.yaml"))
+	if !strings.Contains(login, "/acme-live/normal/realm.env]") ||
+		!strings.Contains(login, "/acme-live/normal/overrides/bnetserver.conf.example") {
+		t.Errorf("the login does not take acme-live/normal's settings:\n%s", login)
+	}
+	if !strings.Contains(read(t, filepath.Join(f.out, "bots/kustomization.yaml")), "/acme-live/normal/realm.env]") {
+		t.Error("the bots do not take acme-live/normal's model")
+	}
+	if _, err := exec.LookPath("kubectl"); err != nil {
+		t.Skip("no kubectl")
+	}
+	out, err := exec.Command("kubectl", "kustomize", "--load-restrictor", "LoadRestrictionsNone", filepath.Join(f.out, "bots")).
+		CombinedOutput()
+	if err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	if !strings.Contains(string(out), "- small:1b") {
+		t.Errorf("bot-chat-pull does not pull the first realm's model:\n%s", out)
+	}
+	// without the live group, no login and no bots: a list that lacks it is refused
+	o.LiveGroup = "acme-gone"
+	if _, err := Files(o); err == nil || !strings.Contains(err.Error(), "has no realm") {
+		t.Errorf("a live group with no realm: %v", err)
+	}
+}
+
+func TestNoGroupTakesTheLoginsOrTheBotsName(t *testing.T) {
+	for _, name := range []string{Login, Bots} {
+		f := newFixture(t)
+		f.realm(t, name+"/normal", "WORLD_PORT=8085\n")
+		if _, err := Files(Options{Realms: f.list, Out: f.out, Root: root(t)}); err == nil {
+			t.Errorf("a realm group named %s was taken", name)
+		}
 	}
 }
 
@@ -66,7 +137,7 @@ func TestPortsFollowWorldPortAndStubsGetNothing(t *testing.T) {
 	f.realm(t, "g/normal", "REALM_NAME=N\nREALM_ID=1\nWORLD_PORT=8085\n")
 	f.realm(t, "g/off", "ENABLED=0\nWORLD_PORT=8090\n")
 	f.realm(t, "stub", "ENABLED=0\n")
-	if _, err := Write(f.list, f.out, root(t)); err != nil {
+	if _, err := Write(Options{Realms: f.list, Out: f.out, Root: root(t)}); err != nil {
 		t.Fatal(err)
 	}
 	var found []string
@@ -103,15 +174,15 @@ func TestARemovedRealmAndGroupGoAndCheckSaysSoFirst(t *testing.T) {
 	f.realm(t, "g/pvp", "WORLD_PORT=8086\n")
 	f.realm(t, "h/normal", "WORLD_PORT=8095\n")
 	r := root(t)
-	if _, err := Write(f.list, f.out, r); err != nil {
+	if _, err := Write(Options{Realms: f.list, Out: f.out, Root: r}); err != nil {
 		t.Fatal(err)
 	}
-	if found, err := Differences(f.list, f.out, r); err != nil || len(found) > 0 {
+	if found, err := Differences(Options{Realms: f.list, Out: f.out, Root: r}); err != nil || len(found) > 0 {
 		t.Fatalf("right after write: %q %v", found, err)
 	}
 	_ = os.RemoveAll(filepath.Join(f.list, "g/pvp"))
 	_ = os.RemoveAll(filepath.Join(f.list, "h"))
-	found, err := Differences(f.list, f.out, r)
+	found, err := Differences(Options{Realms: f.list, Out: f.out, Root: r})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -128,7 +199,7 @@ func TestARemovedRealmAndGroupGoAndCheckSaysSoFirst(t *testing.T) {
 	if !slices.Equal(found, want) {
 		t.Errorf("check says %q, want %q", found, want)
 	}
-	if _, err := Write(f.list, f.out, r); err != nil {
+	if _, err := Write(Options{Realms: f.list, Out: f.out, Root: r}); err != nil {
 		t.Fatal(err)
 	}
 	entries, _ := os.ReadDir(f.out)
@@ -152,7 +223,9 @@ func TestWhatItWritesRenders(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.realm(t, "g/normal", "REALM_NAME=N\nREALM_ID=1\nWORLD_PORT=8085\n")
-	if _, err := Write(f.list, f.out, root(t)); err != nil { // paths into this repo's k8s/world, flavors/, versions.env
+	if _, err := Write(
+		Options{Realms: f.list, Out: f.out, Root: root(t)},
+	); err != nil { // paths into this repo's k8s/world, flavors/, versions.env
 		t.Fatal(err)
 	}
 	out, err := exec.Command("kubectl", "kustomize", "--load-restrictor", "LoadRestrictionsNone", filepath.Join(f.out, "g")).

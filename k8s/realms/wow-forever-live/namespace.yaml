@@ -1,4 +1,0 @@
-# Written by `forever realms` from realms/: change the realm there and run `make realms`.
-apiVersion: v1
-kind: Namespace
-metadata: { name: wow-forever-live }

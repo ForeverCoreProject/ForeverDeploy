@@ -6,7 +6,7 @@
 # The launcher, logged in to live as an administrator, also asks the login on 127.0.0.1 and lists the LTR while it
 # runs. Try a server build here before it is released: LOCAL_SERVER_TAG=<tag> (every world server and the login).
 #
-# Its realms are the realms/wow-forever-ltr/ directories (CLUSTER=local: never rendered for a remote cluster), read
+# Its realms are the wow-forever-ltr/ directories of the realm list (build/realms) (CLUSTER=local: never rendered for a remote cluster), read
 # the same way forever.yml reads live's and the PTR's. forever.yml and this project publish the same ports on
 # 127.0.0.1: run one of them on this machine at a time.
 #
@@ -74,9 +74,9 @@ services:
     volumes: [bridge-ltr-rp:/bridge]
 
 configs:
-  overrides-ltr-normal: { file: ../realms/wow-forever-ltr/normal/overrides/worldserver.conf }
-  overrides-ltr-pvp: { file: ../realms/wow-forever-ltr/pvp/overrides/worldserver.conf }
-  overrides-ltr-rp: { file: ../realms/wow-forever-ltr/rp/overrides/worldserver.conf }
+  overrides-ltr-normal: { file: ../build/realms/wow-forever-ltr/normal/overrides/worldserver.conf }
+  overrides-ltr-pvp: { file: ../build/realms/wow-forever-ltr/pvp/overrides/worldserver.conf }
+  overrides-ltr-rp: { file: ../build/realms/wow-forever-ltr/rp/overrides/worldserver.conf }
 
 volumes:
   bridge-ltr-normal:

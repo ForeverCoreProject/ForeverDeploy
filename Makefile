@@ -63,10 +63,15 @@ SECRETS      ?= $(SITE_DIR)/secrets.env
 # The names a site may choose (the login's namespace, the realm groups'), this repo's own unless site.env says otherwise
 -include site.defaults.env
 -include $(SITE)
+# The realm list (README, "Your realms"): your site's realms/, or this repo's example (realms/) when your site has none.
+# Every realm's settings are read from there; what follows from it (each realm group's, realm's, the login's and the
+# bots' kustomization) is written into $(BASES) by `make realms`, which every render, diff and apply runs first.
+REALMS_DIR   ?= $(if $(wildcard $(SITE_DIR)/realms/.),$(SITE_DIR)/realms,realms)
+BASES        := build/bases
 # the login's namespace: bnetserver, the website, the login database tunnel (k8s/login, k8s/web)
 NAMESPACE    ?= $(SITE_LOGIN_NAMESPACE)
 REALM        ?= $(if $(filter kind-forever,$(CONTEXT)),$(SITE_LTR_GROUP)/normal,$(SITE_LIVE_GROUP)/normal)
-FLAVOR       := $(shell sed -n 's/^FLAVOR=//p' realms/$(REALM)/realm.env 2>/dev/null)
+FLAVOR       := $(shell sed -n 's/^FLAVOR=//p' $(REALMS_DIR)/$(REALM)/realm.env 2>/dev/null)
 # Every SITE_* token in the repo is replaced with its site.env value on the way out (site.defaults.env's for the
 # names site.env leaves out); a token left over is an error
 SUBST        := sed -f build/site.sed
@@ -90,18 +95,19 @@ OLD_KUBECTL  := kubectl --context $(CONTEXT) -n forever
 NO_JOBS      := yq 'select(.kind != "Job")'
 ONLY_JOBS    := yq 'select(.kind == "Job")'
 # compose and kind-compose read the env files with their tokens already replaced (build/env/)
+# (the realm's own two by the names they have under realms/: build/env/realms_<group>_<ruleset>_realm.env)
 ENV_SOURCES  := versions.env flavors/$(FLAVOR)/versions.env flavors/$(FLAVOR)/flavor.env \
                 realms/$(REALM)/versions.env realms/$(REALM)/realm.env
 ENV_FILES    = $(foreach f,$(ENV_SOURCES),--env-file build/env/$(subst /,_,$(f))) --env-file $(SITE) --env-file $(SECRETS)
-# A realm is realms/<group>/<ruleset>/ (realm.env, overrides/, versions.env): world server world-<ruleset> in the
-# namespace <group>. Realms with ENABLED=0 in their realm.env are stubs: described, never rendered or applied.
+# A realm is <group>/<ruleset>/ in the realm list (realm.env, overrides/, versions.env): world server world-<ruleset>
+# in the namespace <group>. Realms with ENABLED=0 in their realm.env are stubs: described, never rendered or applied.
 # CLUSTER=local in a realm.env: a realm of this machine's kind cluster alone (the LTR). With CONTEXT=kind-forever only
 # those realms are rendered and applied; on any other cluster never.
-REALMS_ALL   := $(foreach f,$(wildcard realms/*/*/realm.env),$(if $(shell grep -qx 'ENABLED=0' $(f) && echo off),,$(patsubst realms/%/realm.env,%,$(f))))
-REALMS_LOCAL := $(foreach r,$(REALMS_ALL),$(if $(shell grep -qx 'CLUSTER=local' realms/$(r)/realm.env && echo on),$(r)))
+REALMS_ALL   := $(foreach f,$(wildcard $(REALMS_DIR)/*/*/realm.env),$(if $(shell grep -qx 'ENABLED=0' $(f) && echo off),,$(patsubst $(REALMS_DIR)/%/realm.env,%,$(f))))
+REALMS_LOCAL := $(foreach r,$(REALMS_ALL),$(if $(shell grep -qx 'CLUSTER=local' $(REALMS_DIR)/$(r)/realm.env && echo on),$(r)))
 REALMS       := $(if $(filter kind-forever,$(CONTEXT)),$(REALMS_LOCAL),$(filter-out $(REALMS_LOCAL),$(REALMS_ALL)))
 GROUPS       := $(sort $(foreach r,$(REALMS),$(firstword $(subst /, ,$(r)))))
-STUBS        := $(patsubst realms/%/realm.env,%,$(foreach f,$(wildcard realms/*/realm.env realms/*/*/realm.env),$(if $(shell grep -qx 'ENABLED=0' $(f) && echo on),$(f))))
+STUBS        := $(patsubst $(REALMS_DIR)/%/realm.env,%,$(foreach f,$(wildcard $(REALMS_DIR)/*/realm.env $(REALMS_DIR)/*/*/realm.env),$(if $(shell grep -qx 'ENABLED=0' $(f) && echo on),$(f))))
 # the realms' objects carry their own namespaces
 RKUBECTL     := kubectl --context $(CONTEXT)
 REALM_GROUP   = $(firstword $(subst /, ,$(REALM)))
@@ -126,11 +132,11 @@ GITOPS_REF ?= origin/main
 # This checkout's own tools (cmd/forever; docs/cli.md has every command)
 FOREVER := go run ./cmd/forever
 .PHONY: gitops gitops-check
-gitops: realms-check
+gitops:
 	@git fetch -q origin
 	@$(FOREVER) gitops write --site $(SITE_DIR) --ref $(GITOPS_REF)
 	@$(FOREVER) gitops check --site $(SITE_DIR)
-	@git -C $(SITE_DIR) status --short gitops .gitmodules
+	@git -C $(SITE_DIR) status --short gitops .gitmodules realms
 
 gitops-check:
 	@$(FOREVER) gitops check --site $(SITE_DIR)
@@ -150,7 +156,8 @@ kargo-stop:
 .PHONY: site-env
 site-env: build/site.sed
 	@mkdir -p build/env
-	@for f in $(ENV_SOURCES); do $(SUBST) $$f > build/env/$$(echo $$f | tr / _); done
+	@for f in $(ENV_SOURCES); do s=$$f; case $$f in realms/*) s=$(REALMS_DIR)/$${f#realms/};; esac; \
+	  $(SUBST) $$s > build/env/$$(echo $$f | tr / _); done
 
 .PHONY: help render diff apply realm-diff realm-apply realm-jobs realm-pull secrets-copy web-diff web-apply versions \
         tf-init tf-plan tf-apply compose-config compose-up compose-down kc-dry-run login-diff login-apply bots-diff bots-apply bots-jobs bots-move
@@ -158,12 +165,12 @@ site-env: build/site.sed
 help:
 	@sed -n 's/^#   //p' Makefile
 
-render: realms-check build/site.sed
+render: realms build/site.sed
 	@mkdir -p build
-	@for r in $(GROUPS) $(REALMS); do f=build/realm-$$(echo $$r | tr / -).yaml; $(RENDER) k8s/realms/$$r > $$f; echo $$f; done
+	@for r in $(GROUPS) $(REALMS); do f=build/realm-$$(echo $$r | tr / -).yaml; $(RENDER) $(BASES)/$$r > $$f; echo $$f; done
 	@$(WEB_RENDER) > build/web.yaml; echo build/web.yaml
 	@$(LOGIN_RENDER) > build/login.yaml; echo build/login.yaml
-	@$(RENDER) k8s/bots > build/bots.yaml; echo build/bots.yaml
+	@$(RENDER) $(BASES)/bots > build/bots.yaml; echo build/bots.yaml
 	@$(SUBST) k8s/jobs/rds-init.yaml | $(NO_TOKENS) > build/rds-init.yaml; echo build/rds-init.yaml
 
 # kubectl diff against the login's namespace, or the list of what an apply creates while that does not exist yet
@@ -208,36 +215,34 @@ no-old-layout:
 	  [ -z "$$old" ] || { echo "$(CONTEXT) still runs the old layout ($$old in the namespace forever): move it before applying this one" >&2; exit 1; }
 
 # --- realms ----------------------------------------------------------------------------------------------------------
-# k8s/realms/ is written from realms/ (`forever realms`): `make realms` after changing a realm's directory, WORLD_PORT,
-# REALM_NAME or REALM_ID by hand (`forever realm add` and `remove` run it). Every render, diff and apply checks it
-# first, so a stale kustomization never reaches the cluster.
-.PHONY: realms realms-check
+# What follows from the realm list (`forever realms`), written into $(BASES) before every render, diff and apply, so it
+# is never stale: each realm group's and realm's kustomization, and the login's and the bots', which take the live
+# group's first realm's settings. `make realms` writes them alone.
+.PHONY: realms
 realms:
-	@$(FOREVER) realms write && git status --short k8s/realms
-realms-check:
-	@$(FOREVER) realms check >/dev/null 2>&1 || { $(FOREVER) realms check >&2; echo "k8s/realms/ does not match realms/: make realms" >&2; exit 1; }
+	@$(FOREVER) realms write -site=$(SITE_DIR) -realms=$(REALMS_DIR) -out=$(BASES)
 
-realm-diff: realms-check build/site.sed
+realm-diff: realms build/site.sed
 	@$(if $(filter $(REALM_GROUP),$(foreach r,$(REALMS),$(firstword $(subst /, ,$(r))))),:,echo "realm $(REALM) is not one of $(CONTEXT)'s ($(REALMS)): the LTR (CLUSTER=local) is kind-forever's alone" >&2; exit 1)
-	@! grep -qsx 'ENABLED=0' realms/$(REALM)/realm.env || { echo "realm $(REALM) is a stub (ENABLED=0)"; exit 1; }
+	@! grep -qsx 'ENABLED=0' $(REALMS_DIR)/$(REALM)/realm.env || { echo "realm $(REALM) is a stub (ENABLED=0)"; exit 1; }
 	@echo "== $(if $(REALM_RULESET),realm $(REALM) (world-$(REALM_RULESET)),realm group $(REALM): its shared parts) in $(REALM_GROUP)"
 	@if kubectl --context $(CONTEXT) get namespace $(REALM_GROUP) >/dev/null 2>&1; then \
-	  $(RENDER) k8s/realms/$(REALM) | $(NO_JOBS) | $(RKUBECTL) diff -f - || [ $$? -eq 1 ]; \
+	  $(RENDER) $(BASES)/$(REALM) | $(NO_JOBS) | $(RKUBECTL) diff -f - || [ $$? -eq 1 ]; \
 	else echo "namespace $(REALM_GROUP) does not exist yet; an apply creates all of:"; \
-	  $(RENDER) k8s/realms/$(REALM) | $(NO_JOBS) | yq '"  " + .kind + " " + .metadata.name' | grep -v '^---$$'; fi
+	  $(RENDER) $(BASES)/$(REALM) | $(NO_JOBS) | yq '"  " + .kind + " " + .metadata.name' | grep -v '^---$$'; fi
 
-realm-apply: no-old-layout realms-check build/site.sed
+realm-apply: no-old-layout realms build/site.sed
 	@$(if $(filter $(REALM_GROUP),$(foreach r,$(REALMS),$(firstword $(subst /, ,$(r))))),:,echo "realm $(REALM) is not one of $(CONTEXT)'s ($(REALMS)): the LTR (CLUSTER=local) is kind-forever's alone" >&2; exit 1)
-	@! grep -qsx 'ENABLED=0' realms/$(REALM)/realm.env || { echo "realm $(REALM) is a stub (ENABLED=0)"; exit 1; }
+	@! grep -qsx 'ENABLED=0' $(REALMS_DIR)/$(REALM)/realm.env || { echo "realm $(REALM) is a stub (ENABLED=0)"; exit 1; }
 	@[ -n "$${CONFIRMED:-}" ] || { $(MAKE) --no-print-directory realm-diff; read -r -p "Apply $(REALM)? [y/N] " a; [ "$$a" = y ]; }
-	@$(RENDER) k8s/realms/$(REALM) | $(NO_JOBS) | $(RKUBECTL) apply -f -
+	@$(RENDER) $(BASES)/$(REALM) | $(NO_JOBS) | $(RKUBECTL) apply -f -
 
 # Re-runs a realm group's one-shot Jobs (REALM=<group>: game-data-sync); JOB=<name> for one. A Job is immutable, so
 # the old one is replaced.
-realm-jobs: realms-check build/site.sed
+realm-jobs: realms build/site.sed
 	@$(if $(filter $(REALM_GROUP),$(foreach r,$(REALMS),$(firstword $(subst /, ,$(r))))),:,echo "realm $(REALM) is not one of $(CONTEXT)'s ($(REALMS)): the LTR (CLUSTER=local) is kind-forever's alone" >&2; exit 1)
 	@mkdir -p build
-	@$(RENDER) k8s/realms/$(REALM_GROUP) | $(ONLY_JOBS) | yq 'select("$(JOB)" == "" or .metadata.name == "$(JOB)")' > build/jobs.yaml
+	@$(RENDER) $(BASES)/$(REALM_GROUP) | $(ONLY_JOBS) | yq 'select("$(JOB)" == "" or .metadata.name == "$(JOB)")' > build/jobs.yaml
 	@for j in $$(yq '.metadata.name' build/jobs.yaml | grep -v '^---$$'); do $(RKUBECTL) -n $(REALM_GROUP) delete job "$$j" --ignore-not-found; done
 	@$(RKUBECTL) apply -f build/jobs.yaml
 
@@ -257,19 +262,20 @@ web-origin-secret:
 	    $(KUBECTL) patch secret forever-web-secrets --patch-file /dev/stdin >/dev/null && \
 	  echo "CLIENT_IP_SECRET in forever-web-secrets"
 
+# The realm's into the realm list (your site's), the news into this repo
 realm-pull:
-	@$(RKUBECTL) -n $(REALM_GROUP) get cm overrides-$(REALM_RULESET) -o json | jq -j '.data["worldserver.conf"]' > realms/$(REALM)/overrides/worldserver.conf
+	@$(RKUBECTL) -n $(REALM_GROUP) get cm overrides-$(REALM_RULESET) -o json | jq -j '.data["worldserver.conf"]' > $(REALMS_DIR)/$(REALM)/overrides/worldserver.conf
 	@m=$$($(RKUBECTL) -n $(REALM_GROUP) get cm forever-env-$(REALM_RULESET) -o json | jq -r '.data.BOT_BRIDGE_MODEL'); \
-	  sed -i '' "s|^BOT_BRIDGE_MODEL=.*|BOT_BRIDGE_MODEL=$$m|" realms/$(REALM)/realm.env
+	  sed -i '' "s|^BOT_BRIDGE_MODEL=.*|BOT_BRIDGE_MODEL=$$m|" $(REALMS_DIR)/$(REALM)/realm.env
 	@$(KUBECTL) get cm forever-breaking-news -o json | jq -j '.data["breaking_news.txt"]' > website/breaking-news.txt
-	@git status --short realms/$(REALM) website
+	@git -C $(REALMS_DIR) status --short -- $(REALM); git status --short website
 
 # --- website ---------------------------------------------------------------------------------------------------------
 # The login's render: on kind-forever its bnetserver names the first realm after the LTR's (it keeps realm 70's row
 # in step with its own settings, which are the live group's first realm)
-LTR_FIRST     := realms/$(SITE_LTR_GROUP)/normal/realm.env
+LTR_FIRST     := $(REALMS_DIR)/$(SITE_LTR_GROUP)/normal/realm.env
 LTR_NAME      := $(shell sed -n 's/^REALM_NAME=//p' $(LTR_FIRST) 2>/dev/null)
-LOGIN_RENDER  = $(RENDER) k8s/login $(if $(filter kind-forever,$(CONTEXT)),| yq '(select(.kind == "ConfigMap" and .metadata.name == "forever-env") | .data.REALM_NAME) = "$(LTR_NAME)"')
+LOGIN_RENDER  = $(RENDER) $(BASES)/login $(if $(filter kind-forever,$(CONTEXT)),| yq '(select(.kind == "ConfigMap" and .metadata.name == "forever-env") | .data.REALM_NAME) = "$(LTR_NAME)"')
 # The website's render: on kind-forever it manages the LTR's first realm instead of the live group's
 WEB_RENDER    = $(RENDER) k8s/web $(if $(filter kind-forever,$(CONTEXT)),| sed 's/$(SITE_LIVE_GROUP)/$(SITE_LTR_GROUP)/g')
 web-diff: build/site.sed
@@ -281,12 +287,13 @@ web-apply: no-old-layout build/site.sed
 	@$(WEB_RENDER) | $(KUBECTL) apply -f -
 
 # --- the central login ----------------------------------------------------------------------------------------------
-# What every realm on the login shares, wherever it runs (k8s/login). Applying it restarts no realm.
-login-diff: build/site.sed
+# What every realm on the login shares, wherever it runs (k8s/login, with the live group's first realm's settings:
+# $(BASES)/login). Applying it restarts no realm.
+login-diff: realms build/site.sed
 	@echo "== login"
 	@$(call diff_or_list_login)
 
-login-apply: no-old-layout build/site.sed
+login-apply: no-old-layout realms build/site.sed
 	@[ -n "$${CONFIRMED:-}" ] || { $(MAKE) --no-print-directory login-diff; read -r -p "Apply the login's shared parts? [y/N] " a; [ "$$a" = y ]; }
 	@$(LOGIN_RENDER) | $(KUBECTL) apply -f -
 
@@ -297,23 +304,24 @@ authenticator:
 	@$(FOREVER) authenticator --context "$(CONTEXT)" --namespace "$(NAMESPACE)" "$(EMAIL)"
 
 # --- the bots' chat model -------------------------------------------------------------------------------------------
-# bot-chat in its own namespace, shared by every realm (k8s/bots). Applying it restarts no realm.
+# bot-chat in its own namespace, shared by every realm (k8s/bots, with the live group's first realm's model:
+# $(BASES)/bots). Applying it restarts no realm.
 BOTS_KUBECTL := kubectl --context $(CONTEXT) -n bots
-bots-diff: build/site.sed
+bots-diff: realms build/site.sed
 	@echo "== bots"
 	@if kubectl --context $(CONTEXT) get namespace bots >/dev/null 2>&1; then \
-	  $(RENDER) k8s/bots | $(NO_JOBS) | $(BOTS_KUBECTL) diff -f - || [ $$? -eq 1 ]; \
+	  $(RENDER) $(BASES)/bots | $(NO_JOBS) | $(BOTS_KUBECTL) diff -f - || [ $$? -eq 1 ]; \
 	else echo "namespace bots does not exist yet; an apply creates all of:"; \
-	  $(RENDER) k8s/bots | $(NO_JOBS) | yq '"  " + .kind + " " + .metadata.name' | grep -v '^---$$'; fi
+	  $(RENDER) $(BASES)/bots | $(NO_JOBS) | yq '"  " + .kind + " " + .metadata.name' | grep -v '^---$$'; fi
 
-bots-apply: build/site.sed
+bots-apply: realms build/site.sed
 	@[ -n "$${CONFIRMED:-}" ] || { $(MAKE) --no-print-directory bots-diff; read -r -p "Apply the bots' chat model? [y/N] " a; [ "$$a" = y ]; }
-	@$(RENDER) k8s/bots | $(NO_JOBS) | $(BOTS_KUBECTL) apply -f -
+	@$(RENDER) $(BASES)/bots | $(NO_JOBS) | $(BOTS_KUBECTL) apply -f -
 
 # One-time move of bot-chat from the forever namespace to bots (README, "The bots' namespace"). The GPU node has one
 # GPU, so the old Ollama stops first; the bots fall back to their built-in lines until the new one has the model
 # (a few minutes: the model is downloaded again). No world server restarts. Then the old one's Job and volume go.
-bots-move: build/site.sed
+bots-move: realms build/site.sed
 	@$(MAKE) --no-print-directory bots-diff
 	@read -r -p "Move bot-chat from forever to bots on $(CONTEXT)? [y/N] " a; [ "$$a" = y ]
 	$(OLD_KUBECTL) scale deployment bot-chat --replicas=0
@@ -323,21 +331,22 @@ bots-move: build/site.sed
 	$(BOTS_KUBECTL) wait --for=condition=complete job/bot-chat-pull --timeout=30m
 	@# a Service cannot change from ClusterIP to ExternalName in place
 	$(OLD_KUBECTL) delete service bot-chat
-	$(RENDER) k8s/login | yq 'select(.kind == "Service" and .metadata.name == "bot-chat") | .metadata.namespace = "forever"' | $(OLD_KUBECTL) apply -f -
+	$(RENDER) $(BASES)/login | yq 'select(.kind == "Service" and .metadata.name == "bot-chat") | .metadata.namespace = "forever"' | $(OLD_KUBECTL) apply -f -
 	$(OLD_KUBECTL) delete deployment bot-chat --ignore-not-found
 	$(OLD_KUBECTL) delete job bot-chat-pull --ignore-not-found
 	$(OLD_KUBECTL) delete pvc bot-chat-models --ignore-not-found
 
-bots-jobs: build/site.sed
+bots-jobs: realms build/site.sed
 	@mkdir -p build
-	@$(RENDER) k8s/bots | $(ONLY_JOBS) > build/bots-jobs.yaml
+	@$(RENDER) $(BASES)/bots | $(ONLY_JOBS) > build/bots-jobs.yaml
 	@$(BOTS_KUBECTL) delete job bot-chat-pull --ignore-not-found
 	@$(BOTS_KUBECTL) apply -f build/bots-jobs.yaml
 
 # --- versions --------------------------------------------------------------------------------------------------------
 versions:
-	@grep -H '^[A-Z_]*\(TAG\|IMAGE\)=' versions.env flavors/*/versions.env realms/*/versions.env | \
-	  sed 's/:/ /; s/=$$/=(not-built)/; s/=/ /' | column -t
+	@grep -H '^[A-Z_]*\(TAG\|IMAGE\)=' versions.env flavors/*/versions.env \
+	  $(wildcard $(REALMS_DIR)/*/versions.env $(REALMS_DIR)/*/*/versions.env) | \
+	  sed 's|^$(REALMS_DIR)/|realms/|; s/:/ /; s/=$$/=(not-built)/; s/=/ /' | column -t
 	@[ -z "$(STUBS)" ] || echo "stub realms (ENABLED=0, never applied): $(STUBS)"
 	@echo "website-manifests $$(grep -o 'ref=[0-9a-f]*' k8s/web/kustomization.yaml)"
 	@jq -r '.[] | "addon \(.repo)\(if .asset then ":\(.asset)" else "" end) \(.tag // "latest")"' website/sources.json | column -t
@@ -355,12 +364,18 @@ tf-apply:
 # --- compose ---------------------------------------------------------------------------------------------------------
 COMPOSE := docker compose --project-directory compose $(ENV_FILES) -f compose/docker-compose.yml
 
-compose-config: site-env
+# The compose files read a realm's files (its worldserver.conf) as ../build/realms/<group>/<ruleset>/: the realm list,
+# wherever it is
+.PHONY: build/realms
+build/realms:
+	@mkdir -p build && ln -sfn $(abspath $(REALMS_DIR)) build/realms
+
+compose-config: site-env build/realms
 	@REALM=$(REALM) $(COMPOSE) config
 # The realm on this machine (a local MySQL: COMPOSE_PROFILES=local-db)
-compose-up: site-env
+compose-up: site-env build/realms
 	REALM=$(REALM) $(COMPOSE) up -d
-compose-down: site-env
+compose-down: site-env build/realms
 	REALM=$(REALM) $(COMPOSE) down
 
 # --- kind-compose ----------------------------------------------------------------------------------------------------
@@ -371,15 +386,18 @@ compose-down: site-env
 #                        for when there is no remote deployment.
 #   KC_PROJECT=ltr       compose/ltr.yml: the LTR (its own login; normal, pvp, rp) on this machine's kind cluster, beside
 #                        a remote deployment. Local only.
-# Both read each realm's own realm.env, worldserver.conf and versions.env from realms/: nothing is copied into compose.
+# Both read each realm's own realm.env, worldserver.conf and versions.env from the realm list: nothing is copied into
+# compose. The compose files name the realms they run; their services and keys drop what the groups' names share
+# (KC_PREFIX, SITE_LIVE_GROUP less its "live": the live group's pvp is live-pvp, LIVE_PVP_...).
 # KC_PROJECT, KC_TARGET and CONTEXT are set at the top of this file (a local target is always CONTEXT=kind-forever).
 KCOMPOSE   ?= go run github.com/blairham/kind-compose/cmd/kind-compose@v0.2.0
 KC_CONFIG   = kind-compose$(if $(filter ltr,$(KC_PROJECT)),.ltr).yml
 KC_FILE     = $(if $(filter ltr,$(KC_PROJECT)),ltr,forever).yml
 KC_NAME     = $(if $(filter ltr,$(KC_PROJECT)),forever-ltr,forever)
 KC_NS       = $(if $(filter eks,$(KC_TARGET)),forever-compose,$(KC_NAME))
-KC_GROUPS   = $(if $(filter ltr,$(KC_PROJECT)),wow-forever-ltr,wow-forever-live wow-forever-ptr)
-KC_REALMS   = $(foreach g,$(KC_GROUPS),$(patsubst realms/%/realm.env,%,$(wildcard realms/$(g)/*/realm.env)))
+KC_PREFIX  := $(patsubst %live,%,$(SITE_LIVE_GROUP))
+KC_GROUPS   = $(if $(filter ltr,$(KC_PROJECT)),$(SITE_LTR_GROUP),$(SITE_LIVE_GROUP) $(SITE_PTR_GROUP))
+KC_REALMS   = $(foreach g,$(KC_GROUPS),$(patsubst $(REALMS_DIR)/%/realm.env,%,$(wildcard $(REALMS_DIR)/$(g)/*/realm.env)))
 # Which rulesets of the PTR and the LTR run. Normal always; pvp and rp only for testing more than one realm, as compose
 # profiles (ptr-pvp, ltr-rp, ...). The PTR runs all three on the remote cluster and normal alone on this machine; the LTR
 # normal alone. To try them together locally: PTR_RULESETS="normal pvp rp" or LTR_RULESETS="normal pvp rp".
@@ -391,11 +409,12 @@ endif
 ifeq ($(filter normal,$(LTR_RULESETS)),)
 $(error LTR_RULESETS must include normal: the LTR's other realms wait for it)
 endif
-$(foreach r,$(PTR_RULESETS),$(if $(wildcard realms/wow-forever-ptr/$(r)/realm.env),,$(error PTR_RULESETS: no realm realms/wow-forever-ptr/$(r))))
-$(foreach r,$(LTR_RULESETS),$(if $(wildcard realms/wow-forever-ltr/$(r)/realm.env),,$(error LTR_RULESETS: no realm realms/wow-forever-ltr/$(r))))
+# (checked only where the realm list has a PTR or an LTR: this repo's example has neither)
+$(if $(wildcard $(REALMS_DIR)/$(SITE_PTR_GROUP)/.),$(foreach r,$(PTR_RULESETS),$(if $(wildcard $(REALMS_DIR)/$(SITE_PTR_GROUP)/$(r)/realm.env),,$(error PTR_RULESETS: no realm $(SITE_PTR_GROUP)/$(r) in $(REALMS_DIR)))))
+$(if $(wildcard $(REALMS_DIR)/$(SITE_LTR_GROUP)/.),$(foreach r,$(LTR_RULESETS),$(if $(wildcard $(REALMS_DIR)/$(SITE_LTR_GROUP)/$(r)/realm.env),,$(error LTR_RULESETS: no realm $(SITE_LTR_GROUP)/$(r) in $(REALMS_DIR)))))
 # the realms this project runs: live's all, the PTR's and the LTR's chosen rulesets
-KC_RUNNING  = $(foreach r,$(KC_REALMS),$(if $(or $(filter wow-forever-live/%,$(r)),\
-                $(filter $(foreach s,$(PTR_RULESETS),wow-forever-ptr/$(s)),$(r)),$(filter $(foreach s,$(LTR_RULESETS),wow-forever-ltr/$(s)),$(r))),$(r)))
+KC_RUNNING  = $(foreach r,$(KC_REALMS),$(if $(or $(filter $(SITE_LIVE_GROUP)/%,$(r)),\
+                $(filter $(foreach s,$(PTR_RULESETS),$(SITE_PTR_GROUP)/$(s)),$(r)),$(filter $(foreach s,$(LTR_RULESETS),$(SITE_LTR_GROUP)/$(s)),$(r))),$(r)))
 # the local target also runs the bots' model on this Mac's GPU (llama-gpu, compose/shared.yml; LOCAL_MODEL=0 leaves it out)
 LOCAL_MODEL ?= 1
 # LOCAL_SERVER_TAG=<tag>: every world server and the login of a local project on that server image (one in docker, e.g.
@@ -413,7 +432,7 @@ KC_ENV      = --env-file build/env/versions.env --env-file build/env/flavors_for
               --env-file build/env/realm-tags.env $(if $(filter local,$(KC_TARGET)),--env-file local/local.env)
 # the profiles: the bots' model on this Mac's GPU, and each running PTR or LTR realm but normal (<group>-<ruleset>)
 KC_PROFILE_LIST = $(if $(filter local,$(KC_TARGET)),$(if $(filter 1,$(LOCAL_MODEL)),local-gpu)) \
-                  $(foreach r,$(KC_RUNNING),$(if $(filter wow-forever-live/% %/normal,$(r)),,$(subst /,-,$(r:wow-forever-%=%))))
+                  $(foreach r,$(KC_RUNNING),$(if $(filter $(SITE_LIVE_GROUP)/% %/normal,$(r)),,$(subst /,-,$(r:$(KC_PREFIX)%=%))))
 KC_PROFILES = $(foreach p,$(KC_PROFILE_LIST),-profile $(p))
 KC          = $(KCOMPOSE) -c build/$(KC_CONFIG) -target $(KC_TARGET) $(KC_ENV) $(KC_PROFILES)
 # the same files through docker compose, for what only it answers (config --images)
@@ -425,17 +444,18 @@ KC_DOCKER   = docker compose --project-directory compose -p $(KC_NAME) $(KC_ENV)
 
 # build/<kind-compose file> and build/env/: the project's targets, its realms' settings and the image tags, with your
 # site's values filled in. A realm's image tags become <GROUP>_<RULESET>_WORLDSERVER_TAG and _BOT_BRIDGE_TAG
-# (wow-forever-live/pvp: LIVE_PVP_...), since interpolation has one value per name and each realm pins its own.
-kc-render: build/site.sed
+# (the live group's pvp: LIVE_PVP_...), since interpolation has one value per name and each realm pins its own.
+kc-render: build/site.sed build/realms
 	@mkdir -p build/env
 	@$(SUBST) compose/$(KC_CONFIG) | $(NO_TOKENS) | yq '.compose |= map("../compose/" + .)' > build/$(KC_CONFIG)
-	@for f in versions.env flavors/forever/versions.env flavors/forever/flavor.env $(foreach r,$(KC_REALMS),realms/$(r)/realm.env); do \
+	@for f in versions.env flavors/forever/versions.env flavors/forever/flavor.env; do \
 	  $(SUBST) $$f | $(NO_TOKENS) > build/env/$$(echo $$f | tr / _); done
-	@{ for r in $(KC_REALMS); do k=$$(echo "$${r#wow-forever-}" | tr 'a-z/-' 'A-Z__'); v=realms/$$r/versions.env; \
+	@for r in $(KC_REALMS); do $(SUBST) $(REALMS_DIR)/$$r/realm.env | $(NO_TOKENS) > build/env/realms_$$(echo $$r | tr / _)_realm.env; done
+	@{ for r in $(KC_REALMS); do k=$$(echo "$${r#$(KC_PREFIX)}" | tr 'a-z/-' 'A-Z__'); v=$(REALMS_DIR)/$$r/versions.env; \
 	    w=$$(sed -n 's/^WORLDSERVER_TAG=//p' $$v); b=$$(sed -n 's/^BOT_BRIDGE_TAG=//p' $$v); \
 	    [ -n "$$w" ] && [ -n "$$b" ] || { echo "$$v: no WORLDSERVER_TAG or BOT_BRIDGE_TAG" >&2; exit 1; }; \
 	    echo "$${k}_WORLDSERVER_TAG=$(or $(LOCAL_SERVER_TAG),$$w)"; echo "$${k}_BOT_BRIDGE_TAG=$$b"; done; \
-	  echo "KC_REALM_IDS=$$(for r in $(KC_RUNNING); do sed -n 's/^REALM_ID=//p' realms/$$r/realm.env; done | paste -sd, -)"; \
+	  echo "KC_REALM_IDS=$$(for r in $(KC_RUNNING); do sed -n 's/^REALM_ID=//p' $(REALMS_DIR)/$$r/realm.env; done | paste -sd, -)"; \
 	  $(if $(LOCAL_SERVER_TAG),echo "BNETSERVER_TAG=$(LOCAL_SERVER_TAG)";) } > build/env/realm-tags.env
 	@echo "$(KC_NAME) on $(KC_TARGET): $(strip $(KC_RUNNING))" >&2
 
@@ -486,10 +506,10 @@ LOCAL_LOGIN_PORT ?= 18081
 LOCAL_ENV_JSON  = grep -E '^[A-Z_]+=' local/local.env | jq -R 'capture("^(?<k>[A-Z_]+)=(?<v>.*)$$") | {(.k): .v}' | jq -s add
 # the project's first realm: the login's and the website's settings
 LOCAL_FIRST     = $(firstword $(KC_REALMS))
-# its world server as the compose file names it (wow-forever-ltr/normal: world-ltr-normal) and its overrides config
-LOCAL_FIRST_KEY = $(patsubst wow-forever-%,%,$(firstword $(subst /, ,$(LOCAL_FIRST))))-$(notdir $(LOCAL_FIRST))
+# its world server as the compose file names it (the LTR's normal: world-ltr-normal) and its overrides config
+LOCAL_FIRST_KEY = $(patsubst $(KC_PREFIX)%,%,$(firstword $(subst /, ,$(LOCAL_FIRST))))-$(notdir $(LOCAL_FIRST))
 LOCAL_WORLD     = world-$(LOCAL_FIRST_KEY)
-# k8s/web names live's realm (world-normal in wow-forever-live); on this machine the website manages the project's
+# k8s/web names live's realm (world-normal in the live group); on this machine the website manages the project's
 # first realm, in the project's namespace: sign-up over SOAP (7878, exposed by compose/templates.yml), the realm status,
 # the launcher's Server tab
 LOCAL_WEB_ENV   = SOAP_URL=http://$(LOCAL_WORLD):7878/ WORLD_HOST=$(LOCAL_WORLD) REALM_NAMESPACE=$(KC_NS) \
@@ -515,13 +535,13 @@ local-delete: build/kind-aws.yml
 
 # The website of the project's login, as on EKS (k8s/web: ForeverLauncher's manifests at WEB_TAG), its ALB Ingress
 # included: kind-aws's ALB stand-in serves it on 127.0.0.1:$(LOCAL_WEB_PORT) (local/kind-aws.yml). Its forever-env is
-# the project's first realm's (k8s/realms/<realm> renders it from flavor.env and realm.env) with local/local.env's
+# the project's first realm's ($(BASES)/<realm> renders it from flavor.env and realm.env) with local/local.env's
 # values over it, named forever-env as the website reads it (the LTR's realms carry a -<ruleset> suffix); its SOAP
 # password comes from secrets.env.
-local-web: build/site.sed
-	@cm=$$($(RENDER) k8s/realms/$(LOCAL_FIRST) | \
+local-web: realms build/site.sed
+	@cm=$$($(RENDER) $(BASES)/$(LOCAL_FIRST) | \
 	  yq -o=json 'select(.kind == "ConfigMap" and (.metadata.name == "forever-env" or .metadata.name == "forever-env-*"))'); \
-	  [ -n "$$cm" ] || { echo "no forever-env ConfigMap in k8s/realms/$(LOCAL_FIRST)" >&2; exit 1; }; \
+	  [ -n "$$cm" ] || { echo "no forever-env ConfigMap in $(BASES)/$(LOCAL_FIRST)" >&2; exit 1; }; \
 	  echo "$$cm" | jq --argjson local "$$($(LOCAL_ENV_JSON))" \
 	    '.data += $$local | .metadata.name = "forever-env" | del(.metadata.namespace)' | $(LOCAL_KUBECTL) apply -f - >/dev/null
 	@set -a; . $(SECRETS); set +a; \
@@ -546,8 +566,8 @@ local-login:
 # The bots' model: pulled into bot-chat's store (a new cluster has none, and llama-gpu cannot start without it), then
 # llama-gpu restarted to load it. BOT_BRIDGE_MODEL from local/local.env when it sets one, else the first realm's.
 local-model:
-	@model=$$(sed -n 's/^BOT_BRIDGE_MODEL=//p' local/local.env realms/$(LOCAL_FIRST)/realm.env | head -1); \
-	  [ -n "$$model" ] || { echo "no BOT_BRIDGE_MODEL in local/local.env or realms/$(LOCAL_FIRST)/realm.env" >&2; exit 1; }; \
+	@model=$$(sed -n 's/^BOT_BRIDGE_MODEL=//p' local/local.env $(REALMS_DIR)/$(LOCAL_FIRST)/realm.env | head -1); \
+	  [ -n "$$model" ] || { echo "no BOT_BRIDGE_MODEL in local/local.env or $(REALMS_DIR)/$(LOCAL_FIRST)/realm.env" >&2; exit 1; }; \
 	  $(LOCAL_KUBECTL) wait --for=condition=ready pod -l kind-compose/service=bot-chat --timeout=300s >/dev/null && \
 	  $(LOCAL_KUBECTL) exec sts/bot-chat -- ollama pull "$$model" >/dev/null && \
 	  $(LOCAL_KUBECTL) delete pod -l kind-compose/service=llama-gpu --wait=false >/dev/null && \
