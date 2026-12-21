@@ -58,6 +58,17 @@ README.md has the layout and the everyday commands; this file is the rules for c
 The shared agreements in the parent `AGENTS.md` apply: work on a branch in a sibling worktree, squash-merge PRs, no
 AI-attribution trailers, signed commits. A PR that changes what runs says in its body what `make diff` showed.
 
+- **PR titles and commit subjects are [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/)**:
+  `type(scope): summary`, with `type` one of `feat fix perf revert docs ci build refactor test chore style` and an
+  optional scope (`website`, `realms`, `flavors`, `terraform`, `gitops`, …); `!` after it marks a breaking change. A
+  squash merge makes the title the commit subject on `main`, and the **PR title** check
+  (`.github/workflows/pr-title.yml`) fails one that is not. "Accept client build 71542" is
+  `fix(flavors): accept client build 71542`.
+- **PR bodies follow `.github/PULL_REQUEST_TEMPLATE.md`**: *What this changes*, *Why*, *How it was verified*, then
+  `Closes #N`.
+- This checkout lives under `ForeverCoreProject/`, outside the `blairham/` tree, so the parent `AGENTS.md` (`~/Developer/github.com/blairham/AGENTS.md`) is **not**
+  loaded here automatically: read it.
+
 ## Verifying a change
 
 `make diff` against the live cluster is the test. Before trusting an empty diff, prove it can fire: change one value
