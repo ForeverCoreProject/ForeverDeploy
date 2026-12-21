@@ -297,8 +297,8 @@ runs it: docker-compose, kind-compose or AWS. A change reaches the game in two s
 
 1. **Release it in ForeverCore.** Merge the change into ForeverCore's `release` branch with a Conventional Commit title
    (`feat(bots): …`, `fix(barrens): …`; `pr-title.yml` checks it). release-please keeps one release pull request,
-   `chore(release): release X.Y.Z`, up to date with the changelog. Versions are semver release candidates of upstream's
-   next release (upstream is at 0.1.42.1, so ours are `0.1.43-rc.1`, `0.1.43-rc.2`, …), published as prereleases named
+   `chore(release): release X.Y.Z`, up to date with the changelog. Versions are plain semver releases (`0.1.45`, `0.1.46`,
+   …; up to `0.1.44-rc.7` they were release candidates of upstream's next release), published as releases named
    "Forever X.Y.Z". Merging it tags `vX.Y.Z`, and `release.yml` builds and
    pushes `forever-trinitycore:vX.Y.Z` and `forever-bot-bridge:vX.Y.Z` to ECR (about 40 minutes, GitHub's arm64
    runner). It deploys nothing. Check the images are there before going on:
