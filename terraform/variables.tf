@@ -87,6 +87,12 @@ variable "gpu_node_disk_size_gb" {
   default     = 80
 }
 
+variable "gpu_node_zone" {
+  description = "The one availability zone the GPU node runs in: the zone of the bots' model volume (bot-chat-models, EBS, which cannot attach across zones). Empty: either zone, and a node roll may strand the volume (ForeverDeploy #64). Changing it replaces the GPU node group."
+  type        = string
+  default     = ""
+}
+
 variable "ecr_keep_images" {
   description = "Tagged images kept per ECR repository (older ones expire)."
   type        = number

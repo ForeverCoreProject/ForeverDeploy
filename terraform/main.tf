@@ -114,6 +114,9 @@ module "eks" {
       max_size     = 1
       desired_size = var.gpu_node_count
 
+      # One zone, the model volume's: a replacement in the other zone could not attach it (#64)
+      subnet_ids = var.gpu_node_zone == "" ? module.vpc.private_subnets : [module.vpc.private_subnets[index(local.azs, var.gpu_node_zone)]]
+
       labels = { "forever/workload" = "gpu" }
       taints = {
         gpu = { key = "nvidia.com/gpu", value = "true", effect = "NO_SCHEDULE" }
