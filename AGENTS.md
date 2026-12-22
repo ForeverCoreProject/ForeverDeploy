@@ -69,6 +69,21 @@ AI-attribution trailers, signed commits. A PR that changes what runs says in its
 - This checkout lives under `ForeverCoreProject/`, outside the `blairham/` tree, so the parent `AGENTS.md` (`~/Developer/github.com/blairham/AGENTS.md`) is **not**
   loaded here automatically: read it.
 
+## Release
+
+- **Releasing is release-please's.** Every push to `main` updates one standing pull request, `chore(main): release
+  X.Y.Z`, with the bump and the CHANGELOG.md section worked out from the Conventional Commit subjects since the last
+  release. **Merging it is the release, and only the maintainer merges it**: release-please tags `vX.Y.Z` and creates
+  the GitHub release with those notes; nothing is built or attached. A site vendors a release's tag under its
+  `gitops/ForeverDeploy`. The first release is `v0.0.0` (`initial-version`), and the history before release-please was
+  set up (`bootstrap-sha`) is not in any changelog.
+- In a release, `feat` is a minor bump while below 1.0, `fix` a patch and `!` breaking; `docs`/`ci`/`build`/`refactor`/
+  `test`/`chore`/`style` are left out of the changelog. A commit that reached `main` with another subject can be named for
+  release-please by a `BEGIN_COMMIT_OVERRIDE` … `END_COMMIT_OVERRIDE` block in its merged PR's body (messages
+  separated by a blank line; never write the opening marker anywhere else in a body).
+- Release-please runs as the organization's release GitHub App: `RELEASE_APP_CLIENT_ID` (variable) and
+  `RELEASE_APP_PRIVATE_KEY` (secret), both organization-wide, so its pull request triggers the checks.
+
 ## Verifying a change
 
 `make diff` against the live cluster is the test. Before trusting an empty diff, prove it can fire: change one value
