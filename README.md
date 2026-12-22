@@ -435,8 +435,8 @@ The local kind cluster (`CONTEXT=kind-forever`) runs the **LTR**, a realm group 
 applies the LTR's realms only; on any other cluster never (`realm-diff` and `realm-apply` refuse a realm of the other
 side). The live group and the PTR are live's alone.
 
-To try a server build before it is released: push its image into the cluster (`kind-aws -c build/kind-aws.yml push
-<image>`), then `make login-apply realm-apply REALM=wow-forever-ltr/<ruleset> CONTEXT=kind-forever SERVER_TAG=<tag>` (or
+To try a server build before it is released: put its image into the cluster (`kind-compose plugin exec kind-aws -- -c
+build/kind-aws.yml load <image>`; `push` instead with an ECR registry), then `make login-apply realm-apply REALM=wow-forever-ltr/<ruleset> CONTEXT=kind-forever SERVER_TAG=<tag>` (or
 each ruleset in turn). Play it with a launcher built for 127.0.0.1 (ForeverLauncher's local build); the released
 launcher logs in to the live login and does not see the LTR.
 
@@ -560,13 +560,13 @@ address players use. The cut-over notes from the single-realm days are in `docs/
 
 The **local** target is the same cluster's shape on this machine: `local/kind-aws.yml` describes it for
 [kind-aws](https://github.com/blairham/kind-aws) — the node groups, `gp3`, the NLB class, the RDS endpoint, the data
-bucket, the ECR registry, the website's ALB Ingress and game-data-sync's Pod Identity association, each served by a
+bucket, the ECR registry (only when `SITE_REGISTRY` is ECR), the website's ALB Ingress and game-data-sync's Pod Identity association, each served by a
 local stand-in, with your site's values filled in from `site.env` and this machine's addresses from `local/site.env`.
 What else differs is in `local/local.env`: the bots' model on this Mac's GPU, and smaller world server reservations, so
 six fit the colima VM.
 
 ```sh
-brew install blairham/tap/kind-aws   # once (0.2.0 or later: brew upgrade kind-aws)
+brew install blairham/tap/kind-compose   # once (0.14.1 or later: brew upgrade kind-compose); it runs kind-aws
 make kc-config                       # the project fully resolved (KC_PROJECT=ltr: the LTR's); changes nothing
 make local-up                        # cluster, ECR images, objects, game data, databases, kind-compose up, website, model
 make local-up KC_PROJECT=ltr         # the LTR instead
@@ -581,19 +581,27 @@ with the released one logged in to live as an administrator, which also lists th
 127.0.0.1:8081 and also on `LOCAL_LOGIN_PORT` (18081), for a machine where another tool holds 8081 (kind-aws cannot
 tell, blairham/kind-aws#11).
 
-`LOCAL_SERVER_TAG=<tag>` and `LOCAL_WEB_TAG=<tag>` run another server or website image from docker (a branch's build),
-and `LOCAL_MODEL=0` leaves out the bots' model. `local-up` only reads from AWS: the images from ECR, the game data
-from the bucket and `forever-certs` from the remote cluster (`REMOTE_CONTEXT`, `forever`). Every step re-runs safely.
-kind-aws pulls its own image (`ghcr.io/blairham/kind-aws`, at the installed version) the first time it needs it, and
-adds the `kind-forever` context to your kubeconfig without changing your current one. To run a kind-aws checkout
-instead, pass `KIND_AWS=<path to its build/kind-aws>` and build its image there first (`make image`).
+`LOCAL_SERVER_TAG=<tag>` and `LOCAL_WEB_TAG=<tag>` run another server or website image, from the registry or from
+docker (a branch's build), and `LOCAL_MODEL=0` leaves out the bots' model. `local-up` only reads from AWS: the game data
+from the bucket, the images from ECR when the registry is ECR, and `forever-certs` from the remote cluster
+(`REMOTE_CONTEXT`, `forever`). Every step re-runs safely.
 
-The images reach the cluster as they do on EKS: `local-up` copies them from ECR, registry to registry, into the
-cluster's ECR stand-in (an image only in docker, a branch's build, is `kind-aws push`ed from there instead), and every
-node pulls them from it by their ECR names; an image that was never pushed fails to pull.
+kind-aws is a kind-compose plugin: the root `kind-compose.yml` requires it, `kind-compose.lock` pins its version, and the
+Makefile runs it as `kind-compose plugin exec kind-aws --`, which fetches it and checks its signature the first time.
+`make kind-compose-version` checks kind-compose and that the lock answers the requirement; to move kind-aws to a newer
+release, change the constraint, run `kind-compose update` and commit the lock. kind-aws pulls its own image
+(`ghcr.io/blairham/kind-aws`, at the locked version) the first time it needs it, and adds the `kind-forever` context to
+your kubeconfig without changing your current one. To run a kind-aws checkout instead: `kind-compose dev link
+kind-compose/provider/kind-aws <its build>` (`kind-compose dev unlink` to go back), and build its image there first
+(`make image`).
+
+The images reach the cluster as they do on EKS. With a public registry (GHCR) every node pulls them from it directly,
+and `local-images` only checks they are there. With ECR, `local-images` copies them, registry to registry, into the
+cluster's ECR stand-in, and every node pulls them from it by their ECR names; an image that was never pushed fails to
+pull. Either way an image only in docker, a branch's build, is `kind-aws load`ed into every node (`push`ed with ECR).
 
 **Coming from kind-eks.** kind-aws was called kind-eks before its 0.4.0, and `KIND_EKS` / `local/kind-eks.yml` are
-now `KIND_AWS` / `local/kind-aws.yml`. A cluster that a kind-eks before 0.4.0 created cannot be managed by kind-aws
+now `local/kind-aws.yml` (and `KIND_AWS`, now a command prefix, `kind-compose plugin exec kind-aws --`). A cluster that a kind-eks before 0.4.0 created cannot be managed by kind-aws
 (every in-cluster name moved): `make local-delete` (with kind-aws: it also clears kind-eks's containers), then
 `make local-up`, then `kind-aws trust` again, since the new cluster has a new CA.
 

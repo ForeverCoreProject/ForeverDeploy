@@ -11,3 +11,5 @@ secrets.env
 # the kind-compose projects, written from the realm list by `forever compose` (make kc-render)
 /compose/forever.yml
 /compose/ltr.yml
+# kind-compose init and update hold this while they write kind-compose.lock
+/kind-compose.lock.lock
