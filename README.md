@@ -3,7 +3,7 @@
 Where the Forever realms are defined and launched: every **flavor** (server codebase and client), every **realm**
 (PvE, PvP, RP, …), the **website**, the **launcher**
 release it hands out, the **addons** it lists, the **news** in the game and the launcher, and the AWS infrastructure
-under all of it. Nothing here builds an image: `blairham/ForeverCore` builds the server, `ForeverCoreProject/ForeverLauncher`
+under all of it. Nothing here builds an image: `ForeverCoreProject/ForeverCore` builds the server, `ForeverCoreProject/ForeverLauncher`
 the website and the launcher. This repo decides **which** build runs **where**, with **what** settings.
 
 Public. Nothing account-specific is in git: the AWS account and registry, the database host, the realm's address,
@@ -368,7 +368,7 @@ website reads them on every request).
      ```json
      [
        {"tag": "Server", "title": "Patch 0.1 is live", "body": "Bots now answer in the Barrens.",
-        "url": "https://github.com/blairham/ForeverCore/releases", "date": "2026-12-14",
+        "url": "https://github.com/ForeverCoreProject/ForeverCore/releases", "date": "2026-12-14",
         "locales": {"fr": {"title": "Le patch 0.1 est en ligne"}}}
      ]
      ```
@@ -490,7 +490,7 @@ A **flavor** is one server codebase and its client: `flavors/<flavor>/`, which e
 
 | Flavor | Server | Login | Login ports | Example realm (off) |
 |---|---|---|---|---|
-| `forever` | blairham/ForeverCore (`release`) | the central bnetserver (`k8s/login`) | 1119, 8081 | `wow-forever-live/normal` (on) |
+| `forever` | ForeverCoreProject/ForeverCore (release tags) | the central bnetserver (`k8s/login`) | 1119, 8081 | `wow-forever-live/normal` (on) |
 | `retail` | TrinityCore `master` | its own bnetserver | 1120, 8082 | `wow-retail/normal` |
 | `cata-classic` | TrinityCore `cata_classic` | its own bnetserver | 1121, 8083 | `wow-cata-classic/normal` |
 | `wotlk-classic` | TrinityCore `wotlk_classic` | its own bnetserver | 1122, 8084 | `wow-wotlk-classic/normal` |
@@ -516,7 +516,7 @@ upstream flavor's group, `forever realms` writes, beside the usual group and rea
 `AUTH_DB` in `realm-keep-online`. It refuses such a realm while its images have no tags. A group's name becomes its
 address token, so it takes letters and hyphens only (`SITE_[A-Z_]*`): hence `wow-wotlk` for 3.3.5.
 
-The upstream images are built by blairham/ForeverCore (`docker/upstream/`, workflow **Upstream images**) from
+The upstream images are built by ForeverCoreProject/ForeverCore (`docker/upstream/`, workflow **Upstream images**) from
 TrinityCore at a pinned commit, into the ECR repositories `trinitycore-<flavor>` that terraform makes with
 `enable_<flavor> = true`; `flavor_data_groups` gives a flavor's group read access to its data prefix. Each flavor's
 README lists the steps to turn it on: the client (yours), the image, extracting and uploading the game data, the

@@ -43,7 +43,7 @@ type Flavor struct {
 
 // centralDefault is flavor forever where its deploy.env is not there: flavors/forever/deploy.env's own values.
 var centralDefault = Flavor{
-	Name: Central, Upstream: "blairham/ForeverCore@release", LoginServer: Bnetserver, Image: "forever-trinitycore",
+	Name: Central, Upstream: "ForeverCoreProject/ForeverCore@main", LoginServer: Bnetserver, Image: "forever-trinitycore",
 	DataPrefix: "data", LoginPorts: [][2]string{{"bnet", "1119"}, {"login", "8081"}}, CentralLogin: true, Bots: true,
 }
 

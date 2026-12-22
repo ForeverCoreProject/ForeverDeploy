@@ -14,7 +14,7 @@ To make it live, in order:
 
 1. **The client.** A Cataclysm Classic client of the build in `flavor.env` (`CLIENT_BUILD`), which you must already have. Blizzard's Classic progression has moved on, so check that a client of this build still runs.
 2. **The image.** `enable_cata_classic = true` in your site's `terraform.tfvars`, `make tf-plan` (it adds the ECR repository
-   `trinitycore-cata-classic` and lets the push role write to it), `make tf-apply`. Then blairham/ForeverCore's workflow **Upstream
+   `trinitycore-cata-classic` and lets the push role write to it), `make tf-apply`. Then ForeverCoreProject/ForeverCore's workflow **Upstream
    images** with flavor `cata-classic` builds TrinityCore at the commit `docker/upstream/flavors/cata-classic.env` pins and pushes
    `trinitycore-cata-classic:<commit>`. Set `BNETSERVER_TAG` here and `WORLDSERVER_TAG` and `WORLDSERVER_INIT_TAG` in the realm's
    `versions.env` to that tag; until then `forever realms` refuses the realm.
