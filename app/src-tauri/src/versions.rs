@@ -163,8 +163,9 @@ fn plain(notes: &str) -> String {
     lines.join("\n")
 }
 
-/// The GitHub owner of a source's releases: the launcher moved to the ForeverCoreProject organization, and the realms'
-/// server images still come from blairham/ForeverCore until ForeverCoreProject/ForeverCore builds them.
+/// The GitHub owner of a source's releases: the launcher moved to the ForeverCoreProject organization. The server's
+/// releases stay blairham/ForeverCore's (archived, still readable) until ForeverCoreProject/ForeverCore publishes its
+/// first release, 0.1.45; then this, and website/web.env's PATCH_NOTES_REPO, move there.
 fn owner(source: &str) -> &'static str {
     if source == CORE { "blairham" } else { "ForeverCoreProject" }
 }

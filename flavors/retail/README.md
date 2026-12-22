@@ -14,7 +14,7 @@ To make it live, in order:
 
 1. **The client.** A Retail World of Warcraft client of the build in `flavor.env` (`CLIENT_BUILD`), which you must already have. `master` follows retail patches, so the build moves with every pin.
 2. **The image.** `enable_retail = true` in your site's `terraform.tfvars`, `make tf-plan` (it adds the ECR repository
-   `trinitycore-retail` and lets the push role write to it), `make tf-apply`. Then blairham/ForeverCore's workflow **Upstream
+   `trinitycore-retail` and lets the push role write to it), `make tf-apply`. Then ForeverCoreProject/ForeverCore's workflow **Upstream
    images** with flavor `retail` builds TrinityCore at the commit `docker/upstream/flavors/retail.env` pins and pushes
    `trinitycore-retail:<commit>`. Set `BNETSERVER_TAG` here and `WORLDSERVER_TAG` and `WORLDSERVER_INIT_TAG` in the realm's
    `versions.env` to that tag; until then `forever realms` refuses the realm.

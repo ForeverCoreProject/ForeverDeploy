@@ -2,7 +2,7 @@
 # Vendored from blairham/ForeverCore docker/docker-compose.yml (release branch, then named eks), with the build: sections removed: images
 # are built there, deployed from here. Run it through the Makefile, which passes versions.env, realm/realm.env and
 # your secrets as --env-file:  make compose-up  (local MySQL: COMPOSE_PROFILES=local-db).
-# The account sign-up website and the launcher live in blairham/ForeverCoreClient; its compose file joins the
+# The account sign-up website and the launcher live in ForeverCoreProject/ForeverLauncher; its compose file joins the
 # "forever" network below.
 name: forever
 

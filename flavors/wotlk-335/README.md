@@ -14,7 +14,7 @@ To make it live, in order:
 
 1. **The client.** A Wrath of the Lich King 3.3.5a client of the build in `flavor.env` (`CLIENT_BUILD`), which you must already have. It has no Battle.net login: the client finds `authserver` through its `realmlist.wtf` (`set realmlist <address>`, port 3724), and accounts are `account create`, not `bnetaccount`.
 2. **The image.** `enable_wotlk_335 = true` in your site's `terraform.tfvars`, `make tf-plan` (it adds the ECR repository
-   `trinitycore-wotlk-335` and lets the push role write to it), `make tf-apply`. Then blairham/ForeverCore's workflow **Upstream
+   `trinitycore-wotlk-335` and lets the push role write to it), `make tf-apply`. Then ForeverCoreProject/ForeverCore's workflow **Upstream
    images** with flavor `wotlk-335` builds TrinityCore at the commit `docker/upstream/flavors/wotlk-335.env` pins and pushes
    `trinitycore-wotlk-335:<commit>`. Set `AUTHSERVER_TAG` here and `WORLDSERVER_TAG` and `WORLDSERVER_INIT_TAG` in the realm's
    `versions.env` to that tag; until then `forever realms` refuses the realm.
