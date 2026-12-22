@@ -1,6 +1,9 @@
-// Package compose writes the kind-compose projects that follow from a site's realm list: forever.yml (the login, the
-// live group and the PTR group) and ltr.yml (the LTR group, with a login of its own). kind-compose.yml and
-// kind-compose.ltr.yml run them with shared.yml before them.
+// Package compose writes the kind-compose projects that follow from a site's realm list, one per piece so that each
+// comes up, changes and goes down on its own: project-login.yml (the central login: bnetserver and keep-online, for the
+// live group and the PTR group), project-<group>.yml for each realm group (its world servers and bot-bridges; live's
+// is project-live.yml) and, when there is an LTR group, project-ltr-login.yml (the LTR's own login). A group's file
+// runs with shared.yml (its game data and their sync) before it; the Makefile renders each piece's kind-compose file
+// from compose/kind-compose.yml.
 //
 // Every realm is a directory of the realm list, which make kc-render links at build/realms: its settings are that
 // realm.env (env_file, rendered into build/env/ by make kc-render), its worldserver.conf that overrides/worldserver.conf,
@@ -8,13 +11,15 @@
 //
 // A realm's key is its group less the prefix the realm groups share (the live group's name less its "live", the
 // Makefile's KC_PREFIX), a dash, and its ruleset: the PTR's pvp is ptr-pvp, its services world-ptr-pvp and
-// bot-bridge-ptr-pvp, its tags PTR_PVP_WORLDSERVER_TAG and PTR_PVP_BOT_BRIDGE_TAG.
+// bot-bridge-ptr-pvp, its tags PTR_PVP_WORLDSERVER_TAG and PTR_PVP_BOT_BRIDGE_TAG. A group's key is its name less the
+// prefix (ptr), its namespace ${<GROUP KEY>_NAMESPACE} (build/env/realm-tags.env: the group's name on this machine).
 //
 // A group's first realm (in WORLD_PORT order) applies the shared databases' updates (auth, and the group's world and
 // hotfixes); the group's other realms start once it is listening, so they never race it for the same database
-// (ForeverDeploy #53). The project's other groups' first realms wait for its main group's first realm, whose updates
-// the auth database takes. The realms of the PTR and the LTR other than their first are behind a profile of their key,
-// which the Makefile turns on (PTR_RULESETS, LTR_RULESETS).
+// (ForeverDeploy #53). The auth database's updates are the login's main group's first realm's: a login, and every other
+// group it serves, start only once that world server is listening, through a wait-auth one-shot (it is in another
+// project, so depends_on cannot name it). The realms of the PTR and the LTR other than their first are behind a
+// profile of their key, which the Makefile turns on (PTR_RULESETS, LTR_RULESETS).
 package compose
 
 import (
@@ -26,11 +31,15 @@ import (
 	"github.com/ForeverCoreProject/ForeverDeploy/internal/realms"
 )
 
-// The two projects' files.
+// The pieces' files: Project + piece + ".yml". The login's pieces are Login and LTRLogin; a group's is its key.
 const (
-	Forever = "forever.yml"
-	LTR     = "ltr.yml"
+	Project  = "project-"
+	Login    = "login"
+	LTRLogin = "ltr-login"
 )
+
+// FileName is a piece's file name.
+func FileName(piece string) string { return Project + piece + ".yml" }
 
 // Options say what to write from where.
 type Options struct {
@@ -72,6 +81,8 @@ type project struct {
 	profiled map[string]bool
 	prefix   string
 	groups   []realms.Group
+	// main is the login's main group, for a group that is not it: its first realm waits for main's (wait-auth)
+	main *realms.Group
 }
 
 func (p project) key(g realms.Group, r realms.Realm) string { return Key(p.prefix, g.Name, r.Ruleset) }
@@ -88,6 +99,29 @@ func envFile(g realms.Group, r realms.Realm) string {
 	return fmt.Sprintf("../build/env/realms_%s_%s_realm.env", g.Name, r.Ruleset)
 }
 
+// GroupKey is a group's key: its name less the prefix.
+func GroupKey(prefix, group string) string { return strings.TrimPrefix(group, prefix) }
+
+func (p project) groupKey(g realms.Group) string { return GroupKey(p.prefix, g.Name) }
+
+// waitAuth is the one-shot that waits for the auth database's updates: the main group's first world server listening,
+// in its own namespace.
+func (p project) waitAuth(main realms.Group) string {
+	first := main.Realms[0]
+	key := p.key(main, first)
+	var b strings.Builder
+	fmt.Fprintf(
+		&b,
+		"  # the auth database's updates are %s's: wait until it is listening, in its own project\n",
+		strings.ReplaceAll(key, "-", " "),
+	)
+	b.WriteString("  wait-auth:\n    extends: { file: templates.yml, service: wait-world }\n")
+	fmt.Fprintf(&b, "    environment:\n      WORLD_HOST: world-%s.${%s_NAMESPACE:?make kc-render writes %s_NAMESPACE}\n",
+		key, EnvKey(p.groupKey(main)), EnvKey(p.groupKey(main)))
+	fmt.Fprintf(&b, "      WORLD_PORT: \"%s\"\n", strings.TrimSpace(first.Settings["WORLD_PORT"]))
+	return b.String()
+}
+
 // login is the login's and keep-online's services: the login's settings are the main group's first realm's.
 func (p project) login(comment string) string {
 	g := p.groups[0]
@@ -98,10 +132,12 @@ func (p project) login(comment string) string {
 	b.WriteString(comment)
 	fmt.Fprintf(&b, "    env_file: [../build/env/flavors_forever_flavor.env, %s]\n", envFile(g, first))
 	b.WriteString("    environment:\n      PUBLIC_ADDRESS: ${SITE_PUBLIC_ADDRESS:?set SITE_PUBLIC_ADDRESS in site.env}\n")
-	fmt.Fprintf(&b, "    depends_on:\n      world-%s: { condition: service_healthy }\n\n", p.key(g, first))
+	b.WriteString("    depends_on:\n      wait-auth: { condition: service_completed_successfully }\n\n")
 	b.WriteString("  keep-online:\n    extends: { file: templates.yml, service: keep-online }\n")
 	fmt.Fprintf(&b, "    env_file: [%s]\n", envFile(g, first))
-	b.WriteString("    environment:\n      REALM_IDS: ${KC_REALM_IDS:?make kc-render writes KC_REALM_IDS}\n")
+	b.WriteString("    environment:\n      REALM_IDS: ${KC_REALM_IDS:?make kc-render writes KC_REALM_IDS}\n\n")
+	b.WriteString(p.waitAuth(g))
+	b.WriteString("\nnetworks:\n  forever: {}\n\nsecrets:\n  forever-certs:\n    external: true\n")
 	return b.String()
 }
 
@@ -122,14 +158,8 @@ func (p project) realm(gi, ri int) string {
 	switch {
 	case ri > 0:
 		fmt.Fprintf(&b, "    depends_on:\n      world-%s: { condition: service_healthy }\n", p.key(g, g.Realms[0]))
-	case gi > 0:
-		main := p.key(p.groups[0], p.groups[0].Realms[0])
-		fmt.Fprintf(
-			&b,
-			"    depends_on:\n      world-%s: { condition: service_healthy }   # the auth database's updates are %s's\n",
-			main,
-			strings.ReplaceAll(main, "-", " "),
-		)
+	case p.main != nil:
+		b.WriteString("    depends_on:\n      wait-auth: { condition: service_completed_successfully }\n")
 	}
 	port := strings.TrimSpace(r.Settings["WORLD_PORT"])
 	fmt.Fprintf(&b, "    ports: [\"%s:%s\"]\n", port, port)
@@ -162,40 +192,37 @@ func comment(text string) string {
 	return b.String() + line + "\n"
 }
 
-// text is the whole file: header, services (with a heading per group when headings has one), configs and volumes.
-func (p project) text(header, loginComment string, headings map[string]string, volumesComment string) string {
+// groupText is a group's file: header, its realms (and wait-auth when it is not the login's main group), configs and
+// volumes.
+func (p project) groupText(header string) string {
+	g := p.groups[0]
 	var b strings.Builder
 	b.WriteString(header)
-	b.WriteString(p.login(loginComment))
-	for gi, g := range p.groups {
-		b.WriteString("\n")
-		if h, ok := headings[g.Name]; ok {
-			b.WriteString(h)
+	b.WriteString("services:\n")
+	for ri := range g.Realms {
+		if ri > 0 {
+			b.WriteString("\n")
 		}
-		for ri := range g.Realms {
-			if ri > 0 {
-				b.WriteString("\n")
-			}
-			b.WriteString(p.realm(gi, ri))
-		}
+		b.WriteString(p.realm(0, ri))
+	}
+	if p.main != nil {
+		b.WriteString("\n" + p.waitAuth(*p.main))
 	}
 	b.WriteString("\nconfigs:\n")
-	for _, g := range p.groups {
-		for _, r := range g.Realms {
-			fmt.Fprintf(
-				&b,
-				"  overrides-%s: { file: ../build/realms/%s/%s/overrides/worldserver.conf }\n",
-				p.key(g, r),
-				g.Name,
-				r.Ruleset,
-			)
-		}
+	for _, r := range g.Realms {
+		fmt.Fprintf(
+			&b,
+			"  overrides-%s: { file: ../build/realms/%s/%s/overrides/worldserver.conf }\n",
+			p.key(g, r),
+			g.Name,
+			r.Ruleset,
+		)
 	}
-	b.WriteString("\nvolumes:\n" + volumesComment)
-	for _, g := range p.groups {
-		for _, r := range g.Realms {
-			fmt.Fprintf(&b, "  bridge-%s:\n", p.key(g, r))
-		}
+	b.WriteString(
+		"\nvolumes:\n  # each world server's bot bridge folder, shared with its bot-bridge (and the bots' personas and memories)\n",
+	)
+	for _, r := range g.Realms {
+		fmt.Fprintf(&b, "  bridge-%s:\n", p.key(g, r))
 	}
 	return b.String()
 }
@@ -211,51 +238,41 @@ func (p project) groupList() string {
 	return strings.Join(parts, " and ")
 }
 
-func foreverFile(p project, ptr string) string {
-	header := Header + "#\n" + comment(
-		"Project \"forever\": everything a remote deployment runs, as compose services on one "+
-			"cluster: the central login and the realm groups "+p.groupList()+". kind-compose.yml runs it with shared.yml "+
-			"before it, on EKS (target eks) or on this machine's kind cluster when there is no remote deployment (target "+
-			"local). The LTR has a project of its own (ltr.yml). internal/compose says how each realm becomes its services.",
-	) + "\n"
-	headings := map[string]string{p.groups[0].Name: rule(p.groups[0].Name)}
-	if ptr != "" {
-		var dbs []string
-		settings := p.groups[len(p.groups)-1].Realms[0].Settings
-		for _, k := range []string{"WORLD_DB", "HOTFIXES_DB"} {
-			if v := settings[k]; v != "" {
-				dbs = append(dbs, v)
-			}
-		}
-		text := ptr + ": its own world and hotfixes databases"
-		if len(dbs) > 0 {
-			text += " (" + strings.Join(dbs, ", ") + ")"
-		}
-		headings[ptr] = "  # --- " + text + ", administrators only --------\n"
+func loginFile(p project, ltr bool) string {
+	what := "Piece \"login\": the central login (bnetserver) and keep-online, for the realm groups " + p.groupList() +
+		", which are pieces of their own (project-<group>.yml)."
+	if ltr {
+		what = "Piece \"ltr-login\": the LTR's own login (bnetserver) and keep-online, for its realm group " + p.groupList() +
+			" (project-" + p.groupKey(p.groups[0]) + ".yml), on this machine's kind cluster only. The central login and this " +
+			"one publish the same ports on 127.0.0.1: run one of them at a time."
 	}
-	return p.text(
-		header,
-		"    # the login's settings are the first realm's (k8s/login), with the login's own address\n",
-		headings,
-		"  # each world server's bot bridge folder, shared with its bot-bridge (and the bots' personas and memories)\n",
-	)
+	header := Header + "#\n" + comment(what+" It starts once the auth database has its updates (wait-auth).") + "\n"
+	return header + p.login("    # the login's settings are the first realm's (k8s/login), with the login's own address\n")
 }
 
-func ltrFile(p project) string {
+func groupFile(p project, ptr bool) string {
 	g := p.groups[0]
 	names := make([]string, 0, len(g.Realms))
 	for _, r := range g.Realms {
 		names = append(names, fmt.Sprintf("%q", r.Settings["REALM_NAME"]))
 	}
-	header := Header + "#\n" + comment(
-		"Project \"forever-ltr\": the LTR, this machine's test realms for a deployment that "+
-			"runs remotely. Its own login and the realm group "+g.Name+" ("+p.rulesets(g)+": "+strings.Join(names, ", ")+
-			"), with their own databases on kind-aws's RDS stand-in; nothing here touches the remote deployment. "+
-			"kind-compose.ltr.yml runs it with shared.yml before it, on this machine's kind cluster only (target local): "+
-			"make local-up KC_PROJECT=ltr. forever.yml and this project publish the same ports on 127.0.0.1: run one of "+
-			"them on this machine at a time.",
-	) + "\n"
-	return p.text(header, "", nil, "")
+	what := "Piece \"" + p.groupKey(g) + "\": the realm group " + g.Name + " (" + p.rulesets(g) + ": " +
+		strings.Join(names, ", ") + "), its world servers and their bot-bridges, in its own namespace; shared.yml (its " +
+		"game data) runs before it."
+	if ptr {
+		var dbs []string
+		for _, k := range []string{"WORLD_DB", "HOTFIXES_DB"} {
+			if v := g.Realms[0].Settings[k]; v != "" {
+				dbs = append(dbs, v)
+			}
+		}
+		what += " Its own world and hotfixes databases"
+		if len(dbs) > 0 {
+			what += " (" + strings.Join(dbs, ", ") + ")"
+		}
+		what += "; administrators only."
+	}
+	return p.groupText(Header + "#\n" + comment(what) + "\n")
 }
 
 func find(groups []realms.Group, name string) (realms.Group, bool) {
@@ -267,8 +284,8 @@ func find(groups []realms.Group, name string) (realms.Group, bool) {
 	return realms.Group{}, false
 }
 
-// Files are the projects the realm list has: forever.yml always (it needs the live group), ltr.yml when there is an
-// LTR group.
+// Files are the pieces the realm list has: the login and the live group always (the login needs the live group), the
+// PTR group when there is one, and the LTR's login and group when there is an LTR group.
 func Files(o Options) ([]File, error) {
 	groups, err := realms.Groups(o.Realms)
 	if err != nil {
@@ -279,22 +296,48 @@ func Files(o Options) ([]File, error) {
 	if !ok {
 		return nil, fmt.Errorf("the live realm group %s (SITE_LIVE_GROUP) has no realm in %s", o.LiveGroup, o.Realms)
 	}
-	main := project{prefix: prefix, groups: []realms.Group{live}, profiled: map[string]bool{}}
+	file := func(piece, text string) File { return File{filepath.Join(o.Out, FileName(piece)), text} }
+	piece := func(g realms.Group) (string, error) {
+		k := GroupKey(prefix, g.Name)
+		if k == Login || k == LTRLogin || k == "bots" {
+			return "", fmt.Errorf("realm group %s: its key %q is a piece's name of its own", g.Name, k)
+		}
+		return k, nil
+	}
+	login := project{prefix: prefix, groups: []realms.Group{live}, profiled: map[string]bool{}}
+	k, err := piece(live)
+	if err != nil {
+		return nil, err
+	}
+	var made []File
+	groupFiles := []File{
+		file(k, groupFile(project{prefix: prefix, groups: []realms.Group{live}, profiled: map[string]bool{}}, false)),
+	}
 	ptr := ""
 	if g, ok := find(groups, o.PTRGroup); ok && g.Name != live.Name {
-		main.groups = append(main.groups, g)
-		main.profiled[g.Name] = true
+		login.groups = append(login.groups, g)
 		ptr = g.Name
+		if k, err = piece(g); err != nil {
+			return nil, err
+		}
+		groupFiles = append(groupFiles, file(k, groupFile(project{
+			prefix: prefix, groups: []realms.Group{g}, profiled: map[string]bool{g.Name: true}, main: &live,
+		}, true)))
 	}
-	made := []File{{filepath.Join(o.Out, Forever), foreverFile(main, ptr)}}
+	made = append(made, file(Login, loginFile(login, false)))
+	made = append(made, groupFiles...)
 	if g, ok := find(groups, o.LTRGroup); ok && g.Name != live.Name && g.Name != ptr {
+		if k, err = piece(g); err != nil {
+			return nil, err
+		}
 		ltr := project{prefix: prefix, groups: []realms.Group{g}, profiled: map[string]bool{g.Name: true}}
-		made = append(made, File{filepath.Join(o.Out, LTR), ltrFile(ltr)})
+		made = append(made, file(LTRLogin, loginFile(ltr, true)), file(k, groupFile(ltr, false)))
 	}
 	return made, nil
 }
 
-// Write writes the projects the realm list has, and removes a project file it no longer has.
+// Write writes the pieces the realm list has, and removes a piece's file it no longer has (any project-*.yml it did
+// not write now, and the single-project files forever.yml and ltr.yml of before the pieces).
 func Write(o Options) ([]File, error) {
 	made, err := Files(o)
 	if err != nil {
@@ -313,9 +356,18 @@ func Write(o Options) ([]File, error) {
 			return nil, err
 		}
 	}
-	for _, name := range []string{Forever, LTR} {
+	stale, err := filepath.Glob(filepath.Join(o.Out, Project+"*.yml"))
+	if err != nil {
+		return nil, err
+	}
+	for _, name := range []string{"forever.yml", "ltr.yml"} {
 		path := filepath.Join(o.Out, name)
-		if _, statErr := os.Stat(path); statErr == nil && !written[path] {
+		if have, readErr := os.ReadFile(filepath.Clean(path)); readErr == nil && strings.HasPrefix(string(have), Header) {
+			stale = append(stale, path)
+		}
+	}
+	for _, path := range stale {
+		if !written[path] {
 			if err := os.Remove(path); err != nil {
 				return nil, err
 			}

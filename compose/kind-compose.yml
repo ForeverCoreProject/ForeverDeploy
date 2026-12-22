@@ -1,19 +1,22 @@
-# kind-compose targets for project "forever" (forever.yml: the login, live and the PTR). The LTR is
-# kind-compose.ltr.yml.
+# The kind-compose targets every piece runs on (make kc-render renders build/kind-compose.<piece>.yml from this file:
+# its name, its compose files and its namespaces are the piece's). The pieces are the login and each realm group
+# (compose/project-*.yml, written by `forever compose`); the bots' model has its own file (kind-compose.bots.yml).
 #
-# Both targets run the same compose files with the same settings; only the cluster differs.
-# - eks: the remote cluster, in a namespace of its own (the kustomize realms keep theirs). make kc-dry-run; kc-up
-#   refuses it: moving the remote deployment from kustomize to compose is not decided (README, "kind-compose"). Its
-#   load balancer is a new one, never the live login's or a realm group's, so even a mistaken up takes no address.
-# - local: everything on this machine's kind cluster when there is no remote deployment (local/kind-aws.yml, built by
-#   kind-aws, which adds the kind-forever context): the same node groups, gp3, the RDS endpoint name, the data bucket
-#   and its Pod Identity association, and the NLB class, served by local stand-ins. make local-up.
-name: forever
-compose: [shared.yml, forever.yml]
+# Every piece runs the same compose files with the same settings on either target; only the cluster differs.
+# - eks: the remote cluster, in a namespace of the piece's own beside the kustomize objects (forever-compose-<piece>).
+#   make kc-dry-run; kc-up refuses it: moving the remote deployment from kustomize to compose is not decided (README,
+#   "kind-compose"). Its load balancer is a new one per piece, never the live login's or a realm group's, so even a
+#   mistaken up takes no address.
+# - local: this machine's kind cluster (local/kind-aws.yml, built by kind-aws, which adds the kind-forever context), in
+#   the piece's namespace as on EKS (wow-forever-live, the login's SITE_LOGIN_NAMESPACE): the same node groups, gp3, the
+#   RDS endpoint name, the data bucket and its Pod Identity association, and the NLB class, served by local stand-ins.
+#   make local-up.
+name: PIECE
+compose: []
 targets:
   eks:
     context: forever
-    namespace: forever-compose
+    namespace: forever-compose-PIECE
     registry: SITE_REGISTRY
     storageClass: gp3
     publish:
@@ -24,12 +27,12 @@ targets:
         service.beta.kubernetes.io/aws-load-balancer-type: external
         service.beta.kubernetes.io/aws-load-balancer-scheme: internet-facing
         service.beta.kubernetes.io/aws-load-balancer-nlb-target-type: ip
-        service.beta.kubernetes.io/aws-load-balancer-name: forever-compose
+        service.beta.kubernetes.io/aws-load-balancer-name: forever-compose-PIECE
         service.beta.kubernetes.io/aws-load-balancer-target-group-attributes: preserve_client_ip.enabled=true
         service.beta.kubernetes.io/aws-load-balancer-attributes: load_balancing.cross_zone.enabled=true
   local:
     context: kind-forever
-    namespace: forever
+    namespace: PIECE
     storageClass: gp3
     publish:
       type: loadBalancer

@@ -383,33 +383,62 @@ compose-down: site-env build/realms
 	REALM=$(REALM) $(COMPOSE) down
 
 # --- kind-compose ----------------------------------------------------------------------------------------------------
-# The realms as compose services on a cluster, two projects (README.md, "kind-compose"):
-#   KC_PROJECT=forever   compose/forever.yml: the login, the live group and the PTR group (SITE_LIVE_GROUP, SITE_PTR_GROUP).
-#                        KC_TARGET=eks: the remote cluster (kc-dry-run only: kc-up and kc-down refuse it, the move from
-#                        the kustomize objects is not decided); KC_TARGET=local: all of it on this machine's kind cluster,
-#                        for when there is no remote deployment.
+# The realms as compose services on a cluster (README.md, "kind-compose"), in pieces: each piece is a kind-compose project
+# of its own, in a namespace of its own, which comes up, changes and goes down without touching the others.
+#   KC_PROJECT=forever   the login (SITE_LOGIN_NAMESPACE), the live group and the PTR group (SITE_LIVE_GROUP,
+#                        SITE_PTR_GROUP). KC_TARGET=eks: the remote cluster (kc-dry-run only: kc-up and kc-down refuse it,
+#                        the move from the kustomize objects is not decided); KC_TARGET=local: all of it on this machine's
+#                        kind cluster, for when there is no remote deployment.
+#   KC_PROJECT=ltr       the LTR group (SITE_LTR_GROUP) and its own login (SITE_LTR_GROUP-login) on this machine's kind
+#                        cluster, beside a remote deployment. Local only.
 #   KC_PROJECT=bots      compose/bots.yml: the bots' model (bot-chat, llama-gpu, model-pull) in the bots namespace of this
-#                        machine's kind cluster, which every realm group's bot-bridge reaches: up and down on its own.
-#   KC_PROJECT=ltr       compose/ltr.yml: the LTR group (SITE_LTR_GROUP; its own login) on this machine's kind cluster,
-#                        beside a remote deployment. Local only.
-# kc-render writes both compose files from the realm list (`forever compose`; not committed). Both read each realm's
-# own realm.env, worldserver.conf and versions.env from the realm list: nothing is copied into compose. Their services
-# and keys drop what the groups' names share (KC_PREFIX, SITE_LIVE_GROUP less its "live", or nothing when it does not
-# end in "live": the live group's pvp is live-pvp, LIVE_PVP_...).
+#                        machine's kind cluster, which every realm group's bot-bridge reaches. Local only.
+# PIECE=<piece>: one piece of the project instead of all of them: login, or a group's key (its name less KC_PREFIX:
+# live, ptr; the LTR's ltr). Every kc-* and local-* target takes it: make local-up KC_PROJECT=ltr PIECE=login.
+# kc-render writes the pieces' compose files from the realm list (`forever compose`, compose/project-*.yml; not
+# committed), and each piece's kind-compose file from compose/kind-compose.yml. They read each realm's own realm.env,
+# worldserver.conf and versions.env from the realm list: nothing is copied into compose. Their services and keys drop
+# what the groups' names share (KC_PREFIX, SITE_LIVE_GROUP less its "live", or nothing when it does not end in "live":
+# the live group's pvp is live-pvp, LIVE_PVP_...).
 # KC_PROJECT, KC_TARGET and CONTEXT are set at the top of this file (a local target is always CONTEXT=kind-forever).
 # kind-compose itself: brew install blairham/tap/kind-compose, KC_MIN_VERSION or later (kind-compose-version checks).
 # It also runs kind-aws (below), as the plugin the root kind-compose.yml requires.
 KCOMPOSE   ?= kind-compose
 KC_MIN_VERSION = 0.14.1
 KC_BOTS     = $(filter bots,$(KC_PROJECT))
-KC_CONFIG   = kind-compose$(if $(filter forever,$(KC_PROJECT)),,.$(KC_PROJECT)).yml
-KC_FILE     = $(if $(filter forever,$(KC_PROJECT)),forever,$(KC_PROJECT)).yml
-KC_NAME     = $(if $(filter forever,$(KC_PROJECT)),forever,forever-$(KC_PROJECT))
-KC_NS       = $(if $(filter eks,$(KC_TARGET)),forever-compose,$(if $(KC_BOTS),bots,$(KC_NAME)))
-# the compose files: a realm-group project's are shared.yml and its own; the bots' only bots.yml
-KC_FILES    = $(if $(KC_BOTS),,shared.yml) $(KC_FILE)
 KC_PREFIX  := $(if $(filter %live,$(SITE_LIVE_GROUP)),$(patsubst %live,%,$(SITE_LIVE_GROUP)))
-KC_GROUPS   = $(if $(KC_BOTS),,$(if $(filter ltr,$(KC_PROJECT)),$(SITE_LTR_GROUP),$(SITE_LIVE_GROUP) $(SITE_PTR_GROUP)))
+# the project's realm groups, its main group (the one its login's auth database updates come from) first
+KC_PROJECT_GROUPS = $(if $(KC_BOTS),,$(if $(filter ltr,$(KC_PROJECT)),$(SITE_LTR_GROUP),$(SITE_LIVE_GROUP) \
+                      $(if $(wildcard $(REALMS_DIR)/$(SITE_PTR_GROUP)/.),$(SITE_PTR_GROUP))))
+# the project's pieces, in the order they come up: its groups (each first realm waits for the main group's), then its
+# login (which waits for the main group's first realm too)
+KC_PIECES   = $(if $(KC_BOTS),bots,$(patsubst $(KC_PREFIX)%,%,$(KC_PROJECT_GROUPS)) login)
+PIECE      ?=
+ifneq ($(PIECE),)
+ifeq ($(filter $(PIECE),$(KC_PIECES)),)
+$(error PIECE=$(PIECE) is not a piece of KC_PROJECT=$(KC_PROJECT): $(KC_PIECES))
+endif
+endif
+KC_SELECTED = $(or $(PIECE),$(KC_PIECES))
+reverse     = $(if $(1),$(call reverse,$(wordlist 2,$(words $(1)),$(1))) $(firstword $(1)))
+# Run a target for each selected piece (KC_PIECE: the one the recursive make is about), in order or in reverse
+KC_EACH     = for p in $(2); do $(MAKE) --no-print-directory $(1) KC_PROJECT=$(KC_PROJECT) KC_TARGET=$(KC_TARGET) KC_PIECE=$$p; done
+# One piece, when KC_PIECE is set (by KC_EACH): its compose file, project, namespace and realm groups
+KC_PIECE   ?=
+KC_LOGIN    = $(filter login,$(KC_PIECE))
+KC_GROUP    = $(if $(KC_BOTS)$(KC_LOGIN),,$(KC_PREFIX)$(KC_PIECE))
+KC_FILE_ID  = $(if $(KC_BOTS),bots,$(if $(KC_LOGIN),$(if $(filter ltr,$(KC_PROJECT)),ltr-login,login),$(KC_PIECE)))
+KC_CONFIG   = kind-compose.$(KC_FILE_ID).yml
+KC_FILE     = $(if $(KC_BOTS),bots.yml,project-$(KC_FILE_ID).yml)
+# a group's piece runs shared.yml (its game data) before its own file
+KC_FILES    = $(if $(KC_GROUP),shared.yml) $(KC_FILE)
+KC_NAME     = $(if $(KC_BOTS),forever-bots,$(if $(KC_LOGIN),$(if $(filter ltr,$(KC_PROJECT)),$(SITE_LTR_GROUP)-login,$(SITE_LOGIN_NAMESPACE)),$(KC_GROUP)))
+# its namespace: on this machine the piece's own name (bots for the bots), as on EKS; on eks, beside the kustomize
+# objects, forever-compose-<piece>
+KC_NS       = $(if $(filter eks,$(KC_TARGET)),forever-compose-$(KC_FILE_ID),$(if $(KC_BOTS),bots,$(KC_NAME)))
+# a group's namespace on the target (its key's <KEY>_NAMESPACE, build/env/realm-tags.env, which wait-auth reaches)
+kc_ns_of    = $(if $(filter eks,$(KC_TARGET)),forever-compose-$(patsubst $(KC_PREFIX)%,%,$(1)),$(1))
+KC_GROUPS   = $(if $(KC_LOGIN),$(KC_PROJECT_GROUPS),$(KC_GROUP))
 KC_REALMS   = $(foreach g,$(KC_GROUPS),$(patsubst $(REALMS_DIR)/%/realm.env,%,$(wildcard $(REALMS_DIR)/$(g)/*/realm.env)))
 # Which rulesets of the PTR and the LTR run. Normal always; pvp and rp only for testing more than one realm, as compose
 # profiles (ptr-pvp, ltr-rp, ...). The PTR runs all three on the remote cluster and normal alone on this machine; the LTR
@@ -425,7 +454,7 @@ endif
 # (checked only where the realm list has a PTR or an LTR: this repo's example has neither)
 $(if $(wildcard $(REALMS_DIR)/$(SITE_PTR_GROUP)/.),$(foreach r,$(PTR_RULESETS),$(if $(wildcard $(REALMS_DIR)/$(SITE_PTR_GROUP)/$(r)/realm.env),,$(error PTR_RULESETS: no realm $(SITE_PTR_GROUP)/$(r) in $(REALMS_DIR)))))
 $(if $(wildcard $(REALMS_DIR)/$(SITE_LTR_GROUP)/.),$(foreach r,$(LTR_RULESETS),$(if $(wildcard $(REALMS_DIR)/$(SITE_LTR_GROUP)/$(r)/realm.env),,$(error LTR_RULESETS: no realm $(SITE_LTR_GROUP)/$(r) in $(REALMS_DIR)))))
-# the realms this project runs: live's all, the PTR's and the LTR's chosen rulesets
+# the realms this piece runs: live's all, the PTR's and the LTR's chosen rulesets (the login's: those of its groups)
 KC_RUNNING  = $(foreach r,$(KC_REALMS),$(if $(or $(filter $(SITE_LIVE_GROUP)/%,$(r)),\
                 $(filter $(foreach s,$(PTR_RULESETS),$(SITE_PTR_GROUP)/$(s)),$(r)),$(filter $(foreach s,$(LTR_RULESETS),$(SITE_LTR_GROUP)/$(s)),$(r))),$(r)))
 # make local-up of a realm-group project also brings up the bots' project (LOCAL_MODEL=0 leaves it out), whose local-gpu
@@ -444,25 +473,39 @@ endif
 KC_ENV      = --env-file build/env/versions.env --env-file build/env/flavors_forever_versions.env --env-file $(SITE) \
               $(if $(filter local,$(KC_TARGET)),--env-file local/site.env) --env-file $(SECRETS) \
               --env-file build/env/realm-tags.env $(if $(filter local,$(KC_TARGET)),--env-file local/local.env)
-# the profiles: the bots' model on this Mac's GPU, and each running PTR or LTR realm but normal (<group>-<ruleset>)
-KC_PROFILE_LIST = $(if $(KC_BOTS),local-gpu) \
-                  $(foreach r,$(KC_RUNNING),$(if $(filter $(SITE_LIVE_GROUP)/% %/normal,$(r)),,$(subst /,-,$(r:$(KC_PREFIX)%=%))))
+# the profiles: the bots' model on this Mac's GPU, and each running PTR or LTR realm but normal (<group>-<ruleset>), in
+# its group's piece
+KC_PROFILE_LIST = $(if $(KC_BOTS),local-gpu) $(if $(KC_GROUP),\
+                  $(foreach r,$(KC_RUNNING),$(if $(filter $(SITE_LIVE_GROUP)/% %/normal,$(r)),,$(subst /,-,$(r:$(KC_PREFIX)%=%)))))
 KC_PROFILES = $(foreach p,$(KC_PROFILE_LIST),-profile $(p))
 KC          = $(KCOMPOSE) -c build/$(KC_CONFIG) -target $(KC_TARGET) $(KC_ENV) $(KC_PROFILES)
 # the same files through docker compose, for what only it answers (config --images)
 KC_DOCKER   = docker compose --project-directory compose -p $(KC_NAME) $(KC_ENV) $(foreach f,$(KC_FILES),-f compose/$(f)) \
               $(foreach p,$(KC_PROFILE_LIST),--profile $(p))
 
-.PHONY: kc-render kc-config kc-up kc-down kc-ps local-up local-login local-down local-delete local-cluster local-images \
-        local-objects local-data local-db local-web kind-compose-version
+.PHONY: kc-render kc-config kc-dry-run kc-up kc-down kc-ps local-up local-piece-up local-login local-down local-delete \
+        local-cluster local-images local-objects local-data local-db local-web kind-compose-version
 
-# build/<kind-compose file> and build/env/: the project's targets, its realms' settings and the image tags, with your
+ifeq ($(KC_PIECE),)
+# Without KC_PIECE, every selected piece in turn (PIECE: one); down in reverse, so a login goes before its realms
+kc-render kc-config kc-dry-run kc-up kc-ps local-images local-objects:
+	@$(call KC_EACH,$@,$(KC_SELECTED))
+kc-down:
+	@$(call KC_EACH,$@,$(call reverse,$(KC_SELECTED)))
+else
+# build/<kind-compose file> and build/env/: the piece's targets, its realms' settings and the image tags, with your
 # site's values filled in. A realm's image tags become <GROUP>_<RULESET>_WORLDSERVER_TAG and _BOT_BRIDGE_TAG
-# (the live group's pvp: LIVE_PVP_...), since interpolation has one value per name and each realm pins its own.
+# (the live group's pvp: LIVE_PVP_...), since interpolation has one value per name and each realm pins its own; each
+# group's namespace on the target becomes <GROUP>_NAMESPACE, which wait-auth reaches.
 kc-render: kind-compose-version build/site.sed build/realms
 	@$(FOREVER) compose -site=$(SITE_DIR) -realms=$(REALMS_DIR)
 	@mkdir -p build/env
-	@$(SUBST) compose/$(KC_CONFIG) | $(NO_TOKENS) | yq '.compose |= map("../compose/" + .)' > build/$(KC_CONFIG)
+	@$(if $(KC_BOTS),$(SUBST) compose/kind-compose.bots.yml,$(SUBST) compose/kind-compose.yml) | $(NO_TOKENS) | \
+	  yq '.compose = [] | .name = "$(KC_NAME)"' $(foreach f,$(KC_FILES),| yq '.compose += ["../compose/$(f)"]') | \
+	  yq '(.targets.local.namespace) = "$(if $(KC_BOTS),bots,$(KC_NAME))"' | \
+	  yq 'with(select(.targets.eks); .targets.eks.namespace = "forever-compose-$(KC_FILE_ID)" | \
+	    .targets.eks.publish.annotations["service.beta.kubernetes.io/aws-load-balancer-name"] = "forever-compose-$(KC_FILE_ID)")' \
+	  > build/$(KC_CONFIG)
 	@for f in versions.env flavors/forever/versions.env flavors/forever/flavor.env; do \
 	  $(SUBST) $$f | $(NO_TOKENS) > build/env/$$(echo $$f | tr / _); done
 	@for r in $(KC_REALMS); do $(SUBST) $(REALMS_DIR)/$$r/realm.env | $(NO_TOKENS) > build/env/realms_$$(echo $$r | tr / _)_realm.env; done
@@ -470,11 +513,13 @@ kc-render: kind-compose-version build/site.sed build/realms
 	    w=$$(sed -n 's/^WORLDSERVER_TAG=//p' $$v); b=$$(sed -n 's/^BOT_BRIDGE_TAG=//p' $$v); \
 	    [ -n "$$w" ] && [ -n "$$b" ] || { echo "$$v: no WORLDSERVER_TAG or BOT_BRIDGE_TAG" >&2; exit 1; }; \
 	    echo "$${k}_WORLDSERVER_TAG=$(or $(LOCAL_SERVER_TAG),$$w)"; echo "$${k}_BOT_BRIDGE_TAG=$$b"; done; \
+	  $(foreach g,$(SITE_LIVE_GROUP) $(SITE_PTR_GROUP) $(SITE_LTR_GROUP),\
+	    echo "$$(echo '$(patsubst $(KC_PREFIX)%,%,$(g))' | tr 'a-z-' 'A-Z_')_NAMESPACE=$(call kc_ns_of,$(g))";) \
 	  echo "KC_REALM_IDS=$$(for r in $(KC_RUNNING); do sed -n 's/^REALM_ID=//p' $(REALMS_DIR)/$$r/realm.env; done | paste -sd, -)"; \
 	  $(if $(LOCAL_SERVER_TAG),echo "BNETSERVER_TAG=$(LOCAL_SERVER_TAG)";) } > build/env/realm-tags.env
-	@echo "$(KC_NAME) on $(KC_TARGET): $(strip $(KC_RUNNING))" >&2
+	@echo "$(KC_NAME) on $(KC_TARGET) ($(KC_NS)): $(or $(strip $(KC_RUNNING)),$(KC_FILE))" >&2
 
-# the project fully resolved, as docker compose reads it (changes nothing)
+# the piece fully resolved, as docker compose reads it (changes nothing)
 kc-config: kc-render
 	@$(KC_DOCKER) config
 kc-dry-run: kc-render
@@ -487,18 +532,22 @@ kc-down: kc-render
 	$(KC) down
 kc-ps: kc-render
 	$(KC) ps
+endif
 
 # --- local: the forever EKS cluster's shape on this machine (local/kind-aws.yml, built by kind-aws) ------------------
-#   make local-up                  everything, for when there is no remote deployment: the login, live and the PTR
-#   make local-up KC_PROJECT=ltr   the LTR, beside a remote deployment: its own login and its three realms
-#                                  Each: cluster, images, objects, game data, databases, the project through kind-compose,
-#                                  the website on 127.0.0.1:8088 for its login's accounts, the bots' model.
+#   make local-up                  everything, for when there is no remote deployment: live, the PTR and the login
+#   make local-up KC_PROJECT=ltr   the LTR, beside a remote deployment: its realms and its own login
+#   make local-up KC_PROJECT=bots  the bots' model alone (a realm project's local-up brings it up too)
+#   PIECE=<piece>                  one piece of the project: login, or a group's key (live, ptr; the LTR's ltr)
+#                                  Each piece: its images, objects, game data (a group) or databases (a login), its
+#                                  project through kind-compose, and for a login the website on 127.0.0.1:8088 for its
+#                                  accounts. Then, for a whole realm project, the bots' model.
 #                                  The PTR and the LTR run normal alone; PTR_RULESETS="normal pvp rp" (or
 #                                  LTR_RULESETS=...) adds their other realms, for testing more than one realm.
 #                                  LOCAL_SERVER_TAG=<tag>, LOCAL_WEB_TAG=<tag>: another server or website image;
-#                                  LOCAL_MODEL=0: without the bots' model. The two projects publish the same ports on
-#                                  127.0.0.1 and share the RDS stand-in's databases: run one at a time (local-down first).
-#   make local-down                the project's services (the cluster, its databases and data stay)
+#                                  LOCAL_MODEL=0: without the bots' model. The two realm projects publish the same ports
+#                                  on 127.0.0.1 and share the RDS stand-in's databases: run one at a time.
+#   make local-down                the project's pieces (PIECE: one); the cluster, its databases and data stay
 #   make local-delete              the whole cluster (and its kind-forever context)
 # kind-aws itself: a kind-compose plugin (kind-compose/provider/kind-aws), at the version kind-compose.lock pins for the
 # root kind-compose.yml's requires (fetched and its signature checked on first use). To run a kind-aws checkout's
@@ -520,17 +569,19 @@ LOCAL_WEB_NAME ?= $(if $(filter ltr,$(KC_PROJECT)),Forever LTR,Forever (local))
 # this machine may already hold (kind-aws cannot tell: blairham/kind-aws#11). From #20.
 LOCAL_LOGIN_PORT ?= 18081
 LOCAL_ENV_JSON  = grep -E '^[A-Z_]+=' local/local.env | jq -R 'capture("^(?<k>[A-Z_]+)=(?<v>.*)$$") | {(.k): .v}' | jq -s add
-# the project's first realm: the login's and the website's settings
-LOCAL_FIRST     = $(firstword $(KC_REALMS))
+# the login's main group and its first realm: the login's and the website's settings
+LOCAL_MAIN      = $(firstword $(KC_PROJECT_GROUPS))
+LOCAL_MAIN_NS   = $(LOCAL_MAIN)
+LOCAL_FIRST     = $(firstword $(patsubst $(REALMS_DIR)/%/realm.env,%,$(wildcard $(REALMS_DIR)/$(LOCAL_MAIN)/*/realm.env)))
 # its world server as the compose file names it (the LTR's normal: world-ltr-normal) and its overrides config
 LOCAL_FIRST_KEY = $(patsubst $(KC_PREFIX)%,%,$(firstword $(subst /, ,$(LOCAL_FIRST))))-$(notdir $(LOCAL_FIRST))
 LOCAL_WORLD     = world-$(LOCAL_FIRST_KEY)
-# k8s/web names live's realm (world-normal in the live group); on this machine the website manages the project's
-# first realm, in the project's namespace: sign-up over SOAP (7878, exposed by compose/templates.yml), the realm status,
-# the launcher's Server tab
-LOCAL_WEB_ENV   = SOAP_URL=http://$(LOCAL_WORLD):7878/ WORLD_HOST=$(LOCAL_WORLD) REALM_NAMESPACE=$(KC_NS) \
-                  WORLD_WORKLOAD=$(LOCAL_WORLD) REALM_ENV_CONFIGMAP=forever-env \
-                  REALM_OVERRIDES_CONFIGMAP=config-$(KC_NAME)-overrides-$(LOCAL_FIRST_KEY)
+# k8s/web names live's realm (world-normal in the live group); on this machine the website, in the login's namespace,
+# manages the main group's first realm in that group's namespace: sign-up over SOAP (7878, exposed by
+# compose/templates.yml), the realm status, the launcher's Server tab
+LOCAL_WEB_ENV   = SOAP_URL=http://$(LOCAL_WORLD).$(LOCAL_MAIN_NS):7878/ WORLD_HOST=$(LOCAL_WORLD).$(LOCAL_MAIN_NS) \
+                  REALM_NAMESPACE=$(LOCAL_MAIN_NS) WORLD_WORKLOAD=$(LOCAL_WORLD) REALM_ENV_CONFIGMAP=forever-env \
+                  REALM_OVERRIDES_CONFIGMAP=config-$(LOCAL_MAIN)-overrides-$(LOCAL_FIRST_KEY)
 LOCAL_WEB_YQ    = $(foreach e,$(LOCAL_WEB_ENV),| yq '(select(.kind == "Deployment") | .spec.template.spec.containers[0].env[] | select(.name == "$(firstword $(subst =, ,$(e)))") | .value) = "$(patsubst $(firstword $(subst =, ,$(e)))=%,%,$(e))"')
 
 # Rebuilt every time: LOCAL_WEB_PORT is a make variable, which no file's date records
@@ -542,30 +593,36 @@ build/kind-aws.yml: local/kind-aws.yml build/site.sed
 	@$(SUBST) local/kind-aws.yml | sed 's/LOCAL_WEB_PORT/$(LOCAL_WEB_PORT)/' | $(NO_TOKENS) \
 	  $(if $(SITE_ECR),,| yq 'del(.ecr)') > $@
 
-# A realm-group project: its objects, data and databases, its services, its website and login API, then the bots'
-# project (LOCAL_MODEL=0: not). KC_PROJECT=bots: the bots' model alone.
-local-up: local-cluster local-images $(if $(KC_BOTS),,local-objects local-data local-db)
-	$(MAKE) --no-print-directory kc-up KC_TARGET=local KC_PROJECT=$(KC_PROJECT)
-	$(if $(KC_BOTS),,$(MAKE) --no-print-directory local-web local-login KC_PROJECT=$(KC_PROJECT))
-	$(if $(KC_BOTS),,$(if $(filter 1,$(LOCAL_MODEL)),$(MAKE) --no-print-directory local-up KC_PROJECT=bots))
+# The cluster once, then each selected piece (local-piece-up), then for a whole realm project the bots' model
+local-up: local-cluster
+	@$(call KC_EACH,local-piece-up,$(KC_SELECTED))
+	$(if $(or $(KC_BOTS),$(PIECE)),,$(if $(filter 1,$(LOCAL_MODEL)),$(MAKE) --no-print-directory local-up KC_PROJECT=bots))
+
+# One piece: its images and objects, a group's game data or a login's databases, its project, and a login's website
+# and second login port
+local-piece-up: local-images local-objects $(if $(KC_GROUP),local-data) $(if $(KC_LOGIN),local-db)
+	$(MAKE) --no-print-directory kc-up KC_TARGET=local KC_PROJECT=$(KC_PROJECT) KC_PIECE=$(KC_PIECE)
+	$(if $(KC_LOGIN),$(MAKE) --no-print-directory local-web local-login KC_PROJECT=$(KC_PROJECT) KC_PIECE=$(KC_PIECE))
 
 local-down:
-	$(MAKE) --no-print-directory kc-down KC_TARGET=local KC_PROJECT=$(KC_PROJECT)
+	$(MAKE) --no-print-directory kc-down KC_TARGET=local KC_PROJECT=$(KC_PROJECT) $(if $(PIECE),PIECE=$(PIECE))
 
 local-delete: build/kind-aws.yml
 	$(KE) delete
 
-# The website of the project's login, as on EKS (k8s/web: ForeverLauncher's manifests at WEB_TAG), its ALB Ingress
-# included: kind-aws's ALB stand-in serves it on 127.0.0.1:$(LOCAL_WEB_PORT) (local/kind-aws.yml). Its forever-env is
-# the project's first realm's ($(BASES)/<realm> renders it from flavor.env and realm.env) with local/local.env's
-# values over it, named forever-env as the website reads it (the LTR's realms carry a -<ruleset> suffix); its SOAP
-# password comes from secrets.env.
+# The website of the login, as on EKS (k8s/web: ForeverLauncher's manifests at WEB_TAG), its ALB Ingress included:
+# kind-aws's ALB stand-in serves it on 127.0.0.1:$(LOCAL_WEB_PORT) (local/kind-aws.yml). Its forever-env is the main
+# group's first realm's ($(BASES)/<realm> renders it from flavor.env and realm.env) with local/local.env's values over
+# it, named forever-env as the website reads it (the LTR's realms carry a -<ruleset> suffix), in the login's namespace
+# and the realm's; its SOAP password comes from secrets.env. Its Role, which EKS grants in the login's namespace, is
+# also granted in the realm's, where on this machine the realm it manages runs.
 local-web: realms build/site.sed
 	@cm=$$($(RENDER) $(BASES)/$(LOCAL_FIRST) | \
 	  yq -o=json 'select(.kind == "ConfigMap" and (.metadata.name == "forever-env" or .metadata.name == "forever-env-*"))'); \
 	  [ -n "$$cm" ] || { echo "no forever-env ConfigMap in $(BASES)/$(LOCAL_FIRST)" >&2; exit 1; }; \
-	  echo "$$cm" | jq --argjson local "$$($(LOCAL_ENV_JSON))" \
-	    '.data += $$local | .metadata.name = "forever-env" | del(.metadata.namespace)' | $(LOCAL_KUBECTL) apply -f - >/dev/null
+	  for ns in $(KC_NS) $(LOCAL_MAIN_NS); do echo "$$cm" | jq --argjson local "$$($(LOCAL_ENV_JSON))" \
+	    '.data += $$local | .metadata.name = "forever-env" | del(.metadata.namespace)' | \
+	    kubectl --context kind-forever -n $$ns apply -f - >/dev/null; done
 	@set -a; . $(SECRETS); set +a; \
 	  $(LOCAL_KUBECTL) create secret generic forever-web-secrets --from-literal=SOAP_PASSWORD="$$SOAP_PASSWORD" \
 	    --from-literal=CLIENT_IP_SECRET="$${WEB_ORIGIN_SECRET:-local}" \
@@ -573,6 +630,8 @@ local-web: realms build/site.sed
 	@$(LOCAL_WEB_RENDER) | yq 'del(.metadata.namespace)' $(LOCAL_WEB_YQ) | \
 	  yq '(select(.kind == "Deployment") | .spec.template.spec.containers[0].env[] | select(.name == "SERVER_NAME") | .value) = "$(LOCAL_WEB_NAME)"' | \
 	  $(LOCAL_KUBECTL) apply -f - >/dev/null
+	@$(LOCAL_WEB_RENDER) | yq 'select(.kind == "Role" or .kind == "RoleBinding") | .metadata.namespace = "$(LOCAL_MAIN_NS)" | \
+	  with(select(.kind == "RoleBinding"); .subjects[].namespace = "$(KC_NS)")' | kubectl --context kind-forever apply -f - >/dev/null
 	@$(LOCAL_KUBECTL) rollout status deploy/web --timeout=300s
 	@echo "website on http://localhost:$(LOCAL_WEB_PORT)"
 
@@ -584,7 +643,6 @@ local-login:
 	  '  selector: { kind-compose/project: $(KC_NAME), kind-compose/service: login }' \
 	  '  ports: [{ name: rest, port: $(LOCAL_LOGIN_PORT), targetPort: 8081 }]' | $(LOCAL_KUBECTL) apply -f - >/dev/null
 	@echo "login API on https://127.0.0.1:$(LOCAL_LOGIN_PORT) (and 8081)"
-
 
 # The cluster and its stand-ins (RDS, S3, Pod Identity, the NLB class, the gpu node group, metrics-server). RDS's
 # master password is secrets.env's, as on AWS.
@@ -600,16 +658,18 @@ kind-compose-version:
 	  { echo "$(KCOMPOSE) $$v is older than $(KC_MIN_VERSION): brew upgrade kind-compose" >&2; exit 1; }
 	@$(KCOMPOSE) init -locked >/dev/null
 
-# The images the project runs, where the nodes find them. With an ECR SITE_REGISTRY, in kind-aws's ECR stand-in under
+ifneq ($(KC_PIECE),)
+# The images the piece runs, where the nodes find them. With an ECR SITE_REGISTRY, in kind-aws's ECR stand-in under
 # their ECR names, from which every node pulls them as it would from ECR: one in the registry is copied registry to
 # registry (with AWS_PROFILE), not pulled into docker and `kind-aws push`ed: that push runs `docker save --platform`,
 # which docker's containerd image store refuses for an image whose layers a pull found already on disk (#60), and it
 # costs a multi-GB pull. The stand-in listens on 127.0.0.1 at the ecr: section's port (kind-aws's default 5001); an
 # image already there is not copied again. With any other (public) registry, GHCR's, the nodes pull from it directly:
 # an image there needs nothing. Either way, one only in docker (a branch's build, LOCAL_SERVER_TAG / LOCAL_WEB_TAG) is
-# `kind-aws push`ed (ECR) or `kind-aws load`ed into every node from there, and one in neither stops here.
+# `kind-aws push`ed (ECR) or `kind-aws load`ed into every node from there, and one in neither stops here. A login
+# also needs the website's image; the bots' piece has none of the registry's.
 local-images: kind-compose-version kc-render build/kind-aws.yml
-	@imgs=$$( { $(KC_DOCKER) config --images; $(if $(KC_BOTS),,$(LOCAL_WEB_IMAGE);) } | grep '^$(SITE_REGISTRY)/' | sort -u || true); \
+	@imgs=$$( { $(KC_DOCKER) config --images; $(if $(KC_LOGIN),$(LOCAL_WEB_IMAGE);) } | grep '^$(SITE_REGISTRY)/' | sort -u || true); \
 	[ -n "$$imgs" ] || [ -n "$(KC_BOTS)" ] || { echo "no $(SITE_REGISTRY) images in the compose files" >&2; exit 1; }; \
 	port=$$(yq '.ecr.port // 5001' build/kind-aws.yml); \
 	$(if $(SITE_ECR),aws ecr get-login-password | docker login --username AWS --password-stdin $(SITE_REGISTRY) >/dev/null || exit 1;) \
@@ -625,30 +685,32 @@ local-images: kind-compose-version kc-render build/kind-aws.yml
 	done; \
 	[ -z "$$local" ] || $(KE) $(if $(SITE_ECR),push,load) $$local
 
-# The objects the compose files take as given: the project's namespace, the game-data-sync service account (Pod
-# Identity, local/kind-aws.yml), the login's certificates copied from the remote cluster's forever-certs Secret
-# (read-only there), and the Secrets k8s/jobs/rds-init.yaml reads, from secrets.env.
+# The objects the piece's compose files take as given: its namespace; a group's game-data-sync service account (Pod
+# Identity, local/kind-aws.yml); a login's certificates, copied from the remote cluster's forever-certs Secret
+# (read-only there), and the Secret k8s/jobs/rds-init.yaml reads; and forever-secrets, all from secrets.env.
 local-objects: build/site.sed
 	@kubectl --context kind-forever create namespace $(KC_NS) --dry-run=client -o yaml | kubectl --context kind-forever apply -f - >/dev/null
-	@$(LOCAL_KUBECTL) create serviceaccount game-data-sync --dry-run=client -o yaml | $(LOCAL_KUBECTL) apply -f - >/dev/null
-	@$(LOCAL_KUBECTL) get secret forever-certs >/dev/null 2>&1 || \
+	$(if $(KC_GROUP),@$(LOCAL_KUBECTL) create serviceaccount game-data-sync --dry-run=client -o yaml | $(LOCAL_KUBECTL) apply -f - >/dev/null)
+	@[ -z "$(KC_LOGIN)" ] || $(LOCAL_KUBECTL) get secret forever-certs >/dev/null 2>&1 || \
 	  kubectl --context $(REMOTE_CONTEXT) -n $(NAMESPACE) get secret forever-certs -o json | \
 	  jq '{apiVersion, kind, type, data, metadata: {name: .metadata.name}}' | $(LOCAL_KUBECTL) apply -f -
 	@set -a; . $(SECRETS); set +a; \
 	  $(LOCAL_KUBECTL) create secret generic forever-secrets --from-literal=DB_PASSWORD="$$DB_PASSWORD" \
 	    --dry-run=client -o yaml | $(LOCAL_KUBECTL) apply -f - >/dev/null; \
-	  $(LOCAL_KUBECTL) create secret generic rds-admin --from-literal=password="$$RDS_ADMIN_PASSWORD" \
-	    --dry-run=client -o yaml | $(LOCAL_KUBECTL) apply -f - >/dev/null
+	  $(if $(KC_LOGIN),$(LOCAL_KUBECTL) create secret generic rds-admin --from-literal=password="$$RDS_ADMIN_PASSWORD" \
+	    --dry-run=client -o yaml | $(LOCAL_KUBECTL) apply -f - >/dev/null;) true
 	@echo "objects ready in $(KC_NS)"
+endif
 
 # The game data: downloaded once from the real bucket (read-only) into build/game-data, then put in the local bucket
-# of the same name, which game-data-sync copies from with its Pod Identity credentials, as on EKS.
+# of the same name, which each group's game-data-sync copies from with its Pod Identity credentials, as on EKS.
 local-data: build/kind-aws.yml
 	@mkdir -p build/game-data
 	aws s3 sync "s3://$(SITE_DATA_BUCKET)/data/" build/game-data/ --only-show-errors
 	$(KE) s3 sync build/game-data "s3://$(SITE_DATA_BUCKET)/data"
 
-# The databases and the trinity user on the RDS stand-in: the same Job as on RDS (k8s/jobs/rds-init.yaml)
+# The databases and the trinity user on the RDS stand-in: the same Job as on RDS (k8s/jobs/rds-init.yaml), in the
+# login's namespace
 local-db: build/site.sed
 	@$(LOCAL_KUBECTL) delete job rds-init --ignore-not-found >/dev/null
 	@$(SUBST) k8s/jobs/rds-init.yaml | $(NO_TOKENS) | yq 'del(.metadata.namespace)' | $(LOCAL_KUBECTL) apply -f - >/dev/null

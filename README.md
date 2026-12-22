@@ -440,7 +440,7 @@ build/kind-aws.yml load <image>`; `push` instead with an ECR registry), then `ma
 each ruleset in turn). Play it with a launcher built for 127.0.0.1 (ForeverLauncher's local build); the released
 launcher logs in to the live login and does not see the LTR.
 
-The LTR also runs as compose services, from its own compose file (`compose/ltr.yml`): `make local-up KC_PROJECT=ltr
+The LTR also runs as compose services, in two pieces (its realms, `compose/project-ltr.yml`, and its own login): `make local-up KC_PROJECT=ltr
 LOCAL_SERVER_TAG=<tag>`, its normal realm alone unless `LTR_RULESETS="normal pvp rp"`. See "kind-compose".
 
 ## The bots' namespace
@@ -525,14 +525,24 @@ realms only.
 
 ## kind-compose
 
-The realms also run as compose services, through [kind-compose](https://github.com/blairham/kind-compose), in two
-realm-group projects, beside a third for the bots' model, each with its own compose file and its own kind-compose file:
+The realms also run as compose services, through [kind-compose](https://github.com/blairham/kind-compose), in
+**pieces**: each is a kind-compose project of its own, in a namespace of its own, which comes up, changes and goes down
+without touching the others. `KC_PROJECT` names a set of pieces, `PIECE` one of them:
 
-| Project | Compose file | Runs | Targets |
+| Project | Pieces (`PIECE=`), in the order they come up | Namespaces on this machine | Targets |
 |---|---|---|---|
-| `forever` (`KC_PROJECT=forever`, the default) | `compose/forever.yml` | the login, the live group and the PTR group (locally the PTR's normal alone) | `eks` (the remote cluster, namespace `forever-compose`), `local` (namespace `forever`) |
-| `forever-ltr` (`KC_PROJECT=ltr`) | `compose/ltr.yml` | the LTR group: its own login and its normal realm (pvp, rp on request) | `local` only (namespace `forever-ltr`) |
-| `forever-bots` (`KC_PROJECT=bots`) | `compose/bots.yml` | the bots' model: `bot-chat` (Ollama, the model store), `llama-gpu` (this Mac's GPU) and `model-pull` | `local` only (namespace `bots`, as k8s/bots on EKS) |
+| `KC_PROJECT=forever`, the default | `live`, `ptr` (each a realm group: `compose/project-<group>.yml`, locally the PTR's normal alone), `login` (`compose/project-login.yml`: bnetserver, keep-online) | the groups' names (`SITE_LIVE_GROUP`, `SITE_PTR_GROUP`), `SITE_LOGIN_NAMESPACE` | `eks` (the remote cluster, namespaces `forever-compose-<piece>`), `local` |
+| `KC_PROJECT=ltr` | `ltr` (the LTR group, its normal realm; pvp, rp on request), `login` (its own, `compose/project-ltr-login.yml`) | `SITE_LTR_GROUP`, `SITE_LTR_GROUP-login` | `local` only |
+| `KC_PROJECT=bots` | the bots' model (`compose/bots.yml`): `bot-chat` (Ollama, the model store), `llama-gpu` (this Mac's GPU) and `model-pull` | `bots`, as k8s/bots on EKS | `local` only |
+
+Every `kc-*` and `local-*` target runs each piece of the project in turn, or the one `PIECE` names: `make local-up
+KC_PROJECT=ltr PIECE=login` restarts the LTR's login alone, `make local-down PIECE=ptr` stops the PTR and leaves live
+and the login running. A login starts once the auth database has its updates, which its main group's first realm
+applies (live's normal; the LTR's own): its `wait-auth` one-shot waits for that world server to listen, in its own
+namespace, since `depends_on` cannot reach another project. The PTR's first realm waits for it the same way. A group's
+piece has its own game data (`shared.yml`: the volume and `game-data-sync`) and its own Pod Identity association
+(`local/kind-aws.yml`). On this machine the website runs in the login's namespace and manages the main group's first
+realm in that group's namespace (`make local-web` also grants the website's Role there).
 
 **The bots' model is its own project.** Every realm group's bot-bridge reaches it in the `bots` namespace
 (`bot-chat.bots`, or `llama-gpu.bots` on this machine, `local/local.env`), so it comes up, changes model and goes down
@@ -551,7 +561,7 @@ So with no remote deployment, `make local-up` runs everything on this machine; w
 runs the LTR beside it. Both projects publish the same ports on 127.0.0.1 and use the same RDS stand-in's databases,
 so run one of them at a time (`make local-down` first).
 
-Both realm-group projects put `compose/shared.yml` (game data and its sync) first, and each realm's two services (world
+Every group's piece puts `compose/shared.yml` (game data and its sync) first, and each realm's two services (world
 server, bot-bridge) extend `compose/templates.yml`. Nothing about a realm is copied into compose: its settings are its
 `realm.env` (`env_file`, rendered with your site's values into `build/env/`), its `worldserver.conf` a config of its
 own, and its image tags its `versions.env` (as `<GROUP>_<RULESET>_WORLDSERVER_TAG`, `build/env/realm-tags.env`).
@@ -562,8 +572,8 @@ services and keys are named for its group less the prefix the groups share and i
 `PTR_PVP_WORLDSERVER_TAG`). `PTR_RULESETS` and `LTR_RULESETS` still expect the first realm to be named `normal`.
 
 The **eks** target is for `make kc-dry-run` alone: moving the remote deployment from the kustomize objects to compose
-is not decided, so `kc-up` and `kc-down` refuse it. Its load balancer is a new one (`forever-compose`), never an
-address players use. The cut-over notes from the single-realm days are in `docs/kind-compose-cutover.md`.
+is not decided, so `kc-up` and `kc-down` refuse it. Each piece's load balancer is a new one (`forever-compose-<piece>`),
+never an address players use. The cut-over notes from the single-realm days are in `docs/kind-compose-cutover.md`.
 
 The **local** target is the same cluster's shape on this machine: `local/kind-aws.yml` describes it for
 [kind-aws](https://github.com/blairham/kind-aws) — the node groups, `gp3`, the NLB class, the RDS endpoint, the data
@@ -577,6 +587,7 @@ brew install blairham/tap/kind-compose   # once (0.14.1 or later: brew upgrade k
 make kc-config                       # the project fully resolved (KC_PROJECT=ltr: the LTR's); changes nothing
 make local-up                        # cluster, images, objects, game data, databases, kind-compose up, website, the bots' project
 make local-up KC_PROJECT=ltr         # the LTR instead
+make local-up KC_PROJECT=ltr PIECE=login   # one piece of it: its login (or PIECE=ltr, its realms)
 make local-up KC_PROJECT=bots        # the bots' model alone (make local-down KC_PROJECT=bots to stop it)
 make kc-ps KC_TARGET=local
 make local-down                      # the project's services; the cluster, databases and data stay
