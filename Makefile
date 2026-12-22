@@ -587,7 +587,8 @@ kind-aws-version:
 	  { echo "$(KIND_AWS) has no ALB stand-in; local/kind-aws.yml needs 0.2.0 or later: brew upgrade kind-aws" >&2; exit 1; }
 
 # The images the project runs, put into kind-aws's ECR stand-in under their ECR names, from which every node pulls
-# them as it would from ECR. One in ECR is copied registry to registry (needs AWS_PROFILE), not pulled into docker
+# them as it would from ECR. One in SITE_REGISTRY is copied registry to registry (an ECR one needs AWS_PROFILE; a
+# public GHCR one needs nothing), not pulled into docker
 # and `kind-aws push`ed: that push runs `docker save --platform`, which docker's containerd image store refuses for an
 # image whose layers a pull found already on disk (#60), and it costs a multi-GB pull. One only in docker (a branch's
 # build, LOCAL_SERVER_TAG / LOCAL_WEB_TAG) is `kind-aws push`ed from there. The stand-in listens on 127.0.0.1 at the
@@ -596,7 +597,7 @@ local-images: kind-aws-version kc-render build/kind-aws.yml
 	@imgs=$$( { $(KC_DOCKER) config --images; $(LOCAL_WEB_IMAGE); } | grep '^$(SITE_REGISTRY)/' | sort -u); \
 	[ -n "$$imgs" ] || { echo "no $(SITE_REGISTRY) images in the compose files" >&2; exit 1; }; \
 	port=$$(yq '.ecr.port // 5001' build/kind-aws.yml); \
-	aws ecr get-login-password | docker login --username AWS --password-stdin $(SITE_REGISTRY) >/dev/null || exit 1; \
+	case "$(SITE_REGISTRY)" in *.dkr.ecr.*) aws ecr get-login-password | docker login --username AWS --password-stdin $(SITE_REGISTRY) >/dev/null || exit 1;; esac; \
 	local=; \
 	for i in $$imgs; do \
 	  dst=127.0.0.1:$$port/$${i#$(SITE_REGISTRY)/}; \
