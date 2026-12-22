@@ -297,12 +297,10 @@ runs it: docker-compose, kind-compose or AWS. A change reaches the game in two s
 
 1. **Release it in ForeverCore.** Merge the change into ForeverCore's `release` branch with a Conventional Commit title
    (`feat(bots): …`, `fix(barrens): …`; `pr-title.yml` checks it). release-please keeps one release pull request,
-   `chore(release): release X.Y.Z`, up to date with the changelog. Versions are semver release candidates of upstream's
-   next release (upstream is at 0.1.42.1, so ours are `0.1.43-rc.1`, `0.1.43-rc.2`, …), published as prereleases named
-   "Forever X.Y.Z". Merging it tags `vX.Y.Z`, and `release.yml` builds and
-   pushes `forever-trinitycore:vX.Y.Z` and `forever-bot-bridge:vX.Y.Z` to ECR (about 40 minutes, GitHub's arm64
-   runner). It deploys nothing. Check the images are there before going on:
-   `aws ecr describe-images --repository-name forever-trinitycore --image-ids imageTag=vX.Y.Z`.
+   `chore(release): release X.Y.Z`, up to date with the changelog. Versions are plain semver (`0.1.45`, `0.1.46`, …).
+   Merging it tags `vX.Y.Z`, and the release builds and pushes `forever-trinitycore:vX.Y.Z` and
+   `forever-bot-bridge:vX.Y.Z` to `ghcr.io/forevercoreproject` (about 40 minutes, GitHub's arm64 runner). It deploys
+   nothing. Check the images are there before going on: `crane digest $SITE_REGISTRY/forever-trinitycore:vX.Y.Z`.
 2. **Deploy it here.** On a branch, set `WORLDSERVER_TAG`, `WORLDSERVER_INIT_TAG` and `BOT_BRIDGE_TAG` in
    `realms/<realm>/versions.env` to `vX.Y.Z`, and `BNETSERVER_TAG` in `flavors/<flavor>/versions.env` when the login
    server should move too. Every target reads these same files (`versions.env`, the flavor's, the realm's), so the
@@ -325,7 +323,7 @@ The website (`SITE_WEBSITE_URL` in your site.env) is built from ForeverLauncher'
 `web/`. Deploying it restarts only the `web` pod; no game server, no player is affected.
 
 1. **Merge the change in ForeverLauncher** (CI runs the website tests), then **merge its release PR**
-   (`chore(main): release X.Y.Z`). The release's Website image job pushes `forever-web:vX.Y.Z` to ECR, built from
+   (`chore(main): release X.Y.Z`). The release's Website image job pushes `forever-web:vX.Y.Z` to `ghcr.io/forevercoreproject`, built from
    the `vX.Y.Z` tag; a version tag is never overwritten.
 2. **Deploy it here**, on a branch: set `WEB_TAG` in `versions.env` **and** the `?ref=` in
    `k8s/web/kustomization.yaml` to that same `vX.Y.Z` (the manifests and the image must match).
