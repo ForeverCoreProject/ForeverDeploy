@@ -88,6 +88,10 @@ patches:
                   - { name: CLIENT_IP_HEADER, value: x-forever-viewer }
                   - name: CLIENT_IP_SECRET
                     valueFrom: { secretKeyRef: { name: forever-web-secrets, key: CLIENT_IP_SECRET, optional: false } }
+                  # the Copy to PTR page (ForeverLauncher's /characters): SITE_COPY_FROM and SITE_COPY_TO, none by default (closed).
+                  # A website older than that page ignores them.
+                  - { name: CHARACTER_COPY_FROM, value: SITE_COPY_FROM }
+                  - { name: CHARACTER_COPY_TO, value: SITE_COPY_TO }
   - target: { kind: Deployment, name: web }
     patch: |-
       - op: add
