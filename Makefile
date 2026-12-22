@@ -522,7 +522,8 @@ LOCAL_WEB_YQ    = $(foreach e,$(LOCAL_WEB_ENV),| yq '(select(.kind == "Deploymen
 # Rebuilt every time: LOCAL_WEB_PORT is a make variable, which no file's date records
 .PHONY: build/kind-aws.yml
 build/kind-aws.yml: local/kind-aws.yml build/site.sed
-	@$(SUBST) local/kind-aws.yml | sed 's/LOCAL_WEB_PORT/$(LOCAL_WEB_PORT)/' | $(NO_TOKENS) > $@
+	@$(SUBST) local/kind-aws.yml | sed 's/LOCAL_WEB_PORT/$(LOCAL_WEB_PORT)/' | $(NO_TOKENS) \
+	  $(if $(SITE_REGISTRY_IS_ECR),,| yq 'del(.ecr)') > $@
 
 local-up: local-cluster local-images local-objects local-data local-db
 	$(MAKE) --no-print-directory kc-up KC_TARGET=local KC_PROJECT=$(KC_PROJECT)
@@ -586,6 +587,9 @@ kind-aws-version:
 	@$(KIND_AWS) trust -h >/dev/null 2>&1 || \
 	  { echo "$(KIND_AWS) has no ALB stand-in; local/kind-aws.yml needs 0.2.0 or later: brew upgrade kind-aws" >&2; exit 1; }
 
+# kind-aws stands in for ECR registries only (local/kind-aws.yml's ecr: section)
+SITE_REGISTRY_IS_ECR = $(findstring .dkr.ecr.,$(SITE_REGISTRY))
+
 # The images the project runs, put into kind-aws's ECR stand-in under their ECR names, from which every node pulls
 # them as it would from ECR. One in SITE_REGISTRY is copied registry to registry (an ECR one needs AWS_PROFILE; a
 # public GHCR one needs nothing), not pulled into docker
@@ -593,6 +597,8 @@ kind-aws-version:
 # image whose layers a pull found already on disk (#60), and it costs a multi-GB pull. One only in docker (a branch's
 # build, LOCAL_SERVER_TAG / LOCAL_WEB_TAG) is `kind-aws push`ed from there. The stand-in listens on 127.0.0.1 at the
 # ecr: section's port (kind-aws's default 5001); an image already there is not copied again.
+# A site whose registry is not ECR (public GHCR) has no stand-in: the nodes pull its released images from it, and one
+# only in docker is `kind-aws load`ed into them (their pull policy is IfNotPresent).
 local-images: kind-aws-version kc-render build/kind-aws.yml
 	@imgs=$$( { $(KC_DOCKER) config --images; $(LOCAL_WEB_IMAGE); } | grep '^$(SITE_REGISTRY)/' | sort -u); \
 	[ -n "$$imgs" ] || { echo "no $(SITE_REGISTRY) images in the compose files" >&2; exit 1; }; \
@@ -600,6 +606,12 @@ local-images: kind-aws-version kc-render build/kind-aws.yml
 	case "$(SITE_REGISTRY)" in *.dkr.ecr.*) aws ecr get-login-password | docker login --username AWS --password-stdin $(SITE_REGISTRY) >/dev/null || exit 1;; esac; \
 	local=; \
 	for i in $$imgs; do \
+	  if [ -z "$(SITE_REGISTRY_IS_ECR)" ]; then \
+	    if docker buildx imagetools inspect $$i >/dev/null 2>&1; then echo "$$i: the nodes pull it"; \
+	    elif docker image inspect $$i >/dev/null 2>&1; then local="$$local $$i"; \
+	    else echo "$$i is neither in $(SITE_REGISTRY) nor in docker" >&2; exit 1; fi; \
+	    continue; \
+	  fi; \
 	  dst=127.0.0.1:$$port/$${i#$(SITE_REGISTRY)/}; \
 	  if docker buildx imagetools inspect $$dst >/dev/null 2>&1; then echo "$$dst: already there"; \
 	  elif docker buildx imagetools inspect $$i >/dev/null 2>&1; then \
@@ -607,7 +619,7 @@ local-images: kind-aws-version kc-render build/kind-aws.yml
 	  elif docker image inspect $$i >/dev/null 2>&1; then local="$$local $$i"; \
 	  else echo "$$i is neither in ECR nor in docker" >&2; exit 1; fi; \
 	done; \
-	[ -z "$$local" ] || $(KE) push $$local
+	[ -z "$$local" ] || $(KE) $(if $(SITE_REGISTRY_IS_ECR),push,load) $$local
 
 # The objects the compose files take as given: the project's namespace, the game-data-sync service account (Pod
 # Identity, local/kind-aws.yml), the login's certificates copied from the remote cluster's forever-certs Secret

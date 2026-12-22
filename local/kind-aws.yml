@@ -43,7 +43,9 @@ s3:
 
 # terraform/ecr.tf: the registry the realm's images come from. Every node pulls SITE_REGISTRY's images from kind-aws's
 # own registry and from nothing else, so an image make local-images did not push fails to pull, as one missing from
-# ECR does. Needs kind-aws 0.1.0 or later.
+# ECR does. Needs kind-aws 0.1.0 or later. kind-aws stands in for ECR hosts only, so for a site whose registry is not
+# ECR (public GHCR) the Makefile leaves this section out: the nodes pull those images themselves and make local-images
+# loads a branch's build into them.
 ecr:
   registries: [SITE_REGISTRY]
 
