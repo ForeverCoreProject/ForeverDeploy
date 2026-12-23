@@ -29,7 +29,7 @@ the buckets and the AWS profile live in your own `site.env`, and the passwords i
 | `k8s/web/` | The website: ForeverLauncher's `k8s/` at a pinned commit, plus everything in `website/` |
 | `k8s/login/` | The central login's shared parts: `login-db-tunnel`, the way in to the auth database for realms outside the cluster |
 | `k8s/jobs/` | One-shot Jobs run by hand (`rds-init`) |
-| `compose/` | The realms as compose services through kind-compose. `forever.yml` (login, live, PTR) and `ltr.yml` (the LTR) are *not committed*: `make kc-render` writes them from the realm list (`forever compose`) |
+| `compose/` | The realms as compose services through kind-compose: one file per piece, `project-<piece>.yml` (`project-login.yml`, `project-<group>.yml`, the LTR's `project-ltr.yml` and `project-ltr-login.yml`), *not committed*: `make kc-render` writes them from the realm list (`forever compose`) |
 | `app/` | Forever Control, the desktop app for server administrators (see "Forever Control") |
 | `cmd/forever/`, `command/`, `internal/` | `forever`, this checkout's own tools in Go: `realms`, `gitops`, `realm`, `authenticator`. The Makefile and Forever Control run it (`go run ./cmd/forever`); `docs/cli.md` has every command |
 | `terraform/` | The cluster, node groups, RDS, ECR, data bucket, GitHub OIDC roles |
@@ -429,19 +429,27 @@ The hand-made Secrets (`forever-secrets`, `forever-certs`, `forever-web-secrets`
 
 ## The LTR: trying a build on this machine
 
-The local kind cluster (`CONTEXT=kind-forever`) runs the **LTR**, a realm group of this machine alone: `wow-forever-ltr` in your realm list
-(Normal, PvP and RP, each with `CLUSTER=local`) in the namespace `wow-forever-ltr`, with its own login and website in
-`wow-forever-login` and its own databases on the RDS stand-in. With `CONTEXT=kind-forever` the Makefile renders and
-applies the LTR's realms only; on any other cluster never (`realm-diff` and `realm-apply` refuse a realm of the other
-side). The live group and the PTR are live's alone.
+The local kind cluster (`kind-forever`) runs the **LTR**, a realm group of this machine alone: `wow-forever-ltr` in your
+realm list (Normal, PvP and RP, each with `CLUSTER=local`), with its own login and website and its own databases on the
+RDS stand-in. It runs through kind-compose (`KC_PROJECT=ltr`) in two pieces: its realms (`compose/project-ltr.yml`, in
+the namespace `SITE_LTR_GROUP`) and its own login (`compose/project-ltr-login.yml`, in `SITE_LTR_GROUP-login`). It runs
+nowhere else: the remote cluster never renders a `CLUSTER=local` realm. The live group and the PTR are live's alone.
 
-To try a server build before it is released: put its image into the cluster (`kind-compose plugin exec kind-aws -- -c
-build/kind-aws.yml load <image>`; `push` instead with an ECR registry), then `make login-apply realm-apply REALM=wow-forever-ltr/<ruleset> CONTEXT=kind-forever SERVER_TAG=<tag>` (or
-each ruleset in turn). Play it with a launcher built for 127.0.0.1 (ForeverLauncher's local build); the released
-launcher logs in to the live login and does not see the LTR.
+To try a server build before it is released:
 
-The LTR also runs as compose services, in two pieces (its realms, `compose/project-ltr.yml`, and its own login): `make local-up KC_PROJECT=ltr
-LOCAL_SERVER_TAG=<tag>`, its normal realm alone unless `LTR_RULESETS="normal pvp rp"`. See "kind-compose".
+```sh
+make local-down                                       # if the forever project runs: both use the same ports and databases
+make local-up KC_PROJECT=ltr LOCAL_SERVER_TAG=<tag>   # its normal realm; LTR_RULESETS="normal pvp rp" for the others
+make kc-ps KC_TARGET=local KC_PROJECT=ltr
+```
+
+Sign up on the LTR's website (`http://127.0.0.1:8088`) and play with a launcher built for 127.0.0.1, or with the
+released one logged in to live as an administrator, which lists the LTR while it runs. See "kind-compose".
+
+**Deprecated:** applying the kustomize objects to the kind cluster (`make login-apply realm-apply
+REALM=wow-forever-ltr/<ruleset> CONTEXT=kind-forever SERVER_TAG=<tag>`, and Forever Control's local cluster). It still
+works until it is removed (#98): `make` prints a warning (Forever Control shows it on an apply, not on a
+diff). kind-compose is the one way to run the LTR. The remote cluster keeps its kustomize objects, deployed by Argo CD.
 
 ## The bots' namespace
 

@@ -37,6 +37,8 @@ README.md has the layout and the everyday commands; this file is the rules for c
 - **The checkout's tools are Go, and only Go**: one command, `forever` (`cmd/forever`, `command/`, `internal/`;
   `docs/cli.md`), which the Makefile and Forever Control run. No Python: what a container must work out goes in
   POSIX shell. `make docs` after changing a command's help.
+- **The LTR runs through kind-compose only** (`make local-up KC_PROJECT=ltr LOCAL_SERVER_TAG=<tag>`). The kustomize
+  targets with `CONTEXT=kind-forever` (and `SERVER_TAG`) are deprecated: don't suggest them or build on them.
 - **No kind-compose cut-over** (`kcompose up` against the live cluster) without the maintainer's go-ahead on the day.
   `make kc-dry-run` is always safe.
 - **Terraform** runs only through `make tf-plan` / `make tf-apply` (they load the RDS password; a plan without it
