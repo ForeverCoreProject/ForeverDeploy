@@ -63,13 +63,16 @@ Write the kind-compose projects that follow from the realm list.
 Usage: forever compose [options]
 
   Writes the kind-compose projects (README, "kind-compose") from your site's
-  realm list: OUT/forever.yml, the login with the live group
-  (SITE_LIVE_GROUP) and the PTR group (SITE_PTR_GROUP), and OUT/ltr.yml, the
-  LTR group (SITE_LTR_GROUP) with its own login, when the realm list has one.
-  A realm's services, image tag names and profile are named by its key: its
-  group less what the groups' names share, a dash, its ruleset (ptr-pvp). A
-  group's first realm in WORLD_PORT order starts first; its others wait for
-  it. 'make kc-render' runs it.
+  realm list, one per piece, each deployable on its own: OUT/project-login.yml,
+  the login of the live group (SITE_LIVE_GROUP) and the PTR group
+  (SITE_PTR_GROUP); OUT/project-<group>.yml for each of them (live's is
+  project-live.yml); and, when the realm list has an LTR group
+  (SITE_LTR_GROUP), OUT/project-ltr-login.yml, its own login, and its group's
+  file. A realm's services, image tag names and profile are named by its key:
+  its group less what the groups' names share, a dash, its ruleset (ptr-pvp).
+  A group's first realm in WORLD_PORT order starts first; its others wait for
+  it. A login and the PTR wait for the auth database's updates (wait-auth:
+  live's first realm listening). 'make kc-render' runs it.
 
 Options:
 

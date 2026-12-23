@@ -1,10 +1,10 @@
-# What every realm-group project shares, whichever realms it runs (forever.yml: live and PTR; ltr.yml: the LTR): the
-# game data and its sync from S3. The bots' model is a project of its own (bots.yml, kind-compose.bots.yml). Listed first in each kind-compose file (kind-compose.yml,
-# kind-compose.ltr.yml), so its folder (compose/) is the project directory every relative path starts from.
+# What every realm group's piece runs before its own file (project-<group>.yml, written by `forever compose`): its game
+# data and their sync from S3. The login is a piece of its own (project-login.yml), and so is the bots' model (bots.yml,
+# kind-compose.bots.yml). Every piece's files are in compose/, its project directory, where every relative path starts.
 #
-# The project owns its volumes and its worldserver.conf ConfigMaps (named volumes become claims, configs ConfigMaps,
-# both in the project's namespace). Only the login's certificates are an existing Secret (make local-objects copies
-# forever-certs into the namespace).
+# A piece owns its volumes and its worldserver.conf ConfigMaps (named volumes become claims, configs ConfigMaps, both in
+# its namespace). Only the login's certificates are an existing Secret (make local-objects copies forever-certs into
+# the login's namespace).
 
 services:
   # Copies the extracted game data from the private bucket onto the game-data volume. The bucket's IAM role is bound
@@ -47,7 +47,3 @@ networks:
 volumes:
   # ReadWriteOnce, read by every world server of the project: on a cluster they all run on the node holding it
   game-data:
-
-secrets:
-  forever-certs:
-    external: true

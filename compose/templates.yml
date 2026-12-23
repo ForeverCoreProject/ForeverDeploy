@@ -1,5 +1,5 @@
-# The services every realm group's compose file extends (forever.yml, ltr.yml): the login, one world server and its
-# bot-bridge. Nothing here runs by itself; a group's file names each realm's services and adds what is the realm's own:
+# The services every piece's compose file extends (project-*.yml, written by `forever compose`): the login, one world
+# server and its bot-bridge, and wait-world. Nothing here runs by itself; a group's file names each realm's services and adds what is the realm's own:
 # its image tags, its settings (env_file: the flavor's and the realm's realm.env, rendered into build/env/ with your
 # site's values), its world port, its worldserver.conf and its bot bridge folder.
 #
@@ -105,3 +105,17 @@ services:
       resources:
         reservations: { cpus: "0.01", memory: 32M }
         limits: { memory: 128M }
+
+  # A one-shot that ends once a world server listens (WORLD_HOST, WORLD_PORT; the same check as the world's
+  # healthcheck): what a piece waits for in another project, where depends_on cannot reach (internal/compose, wait-auth).
+  wait-world:
+    image: busybox:1.37.0-musl
+    restart: "no"
+    networks: [forever]
+    entrypoint: [/bin/sh, -c]
+    command:
+      - until nc -w 2 "$$WORLD_HOST" "$$WORLD_PORT" </dev/null; do echo "waiting for $$WORLD_HOST:$$WORLD_PORT"; sleep 5; done
+    deploy:
+      resources:
+        reservations: { cpus: "0.01", memory: 16M }
+        limits: { memory: 32M }

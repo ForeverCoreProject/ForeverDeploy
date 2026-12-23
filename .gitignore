@@ -9,6 +9,8 @@ secrets.env
 # the Kargo CLI's login and port-forward for this cluster (tools/bin/kargo)
 .kargo/
 # the kind-compose projects, written from the realm list by `forever compose` (make kc-render)
+/compose/project-*.yml
+# the single-project files of before the pieces (forever compose removes them)
 /compose/forever.yml
 /compose/ltr.yml
 # kind-compose init and update hold this while they write kind-compose.lock

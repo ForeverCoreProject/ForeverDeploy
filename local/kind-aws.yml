@@ -58,12 +58,8 @@ podIdentity:
     serviceAccount: game-data-sync
     roleArn: arn:aws:iam::000000000000:role/forever-game-data-sync
     s3: { read: [SITE_DATA_BUCKET] }
-  # the kind-compose projects' namespaces (compose/kind-compose.yml, kind-compose.ltr.yml target local)
-  - namespace: forever
-    serviceAccount: game-data-sync
-    roleArn: arn:aws:iam::000000000000:role/forever-game-data-sync
-    s3: { read: [SITE_DATA_BUCKET] }
-  - namespace: forever-ltr
+  # the PTR group's namespace, where its kind-compose piece runs on this machine (the live and LTR groups' are above)
+  - namespace: SITE_PTR_GROUP
     serviceAccount: game-data-sync
     roleArn: arn:aws:iam::000000000000:role/forever-game-data-sync
     s3: { read: [SITE_DATA_BUCKET] }
