@@ -2,7 +2,7 @@
 # Nothing here builds images (ForeverCore and ForeverLauncher do); everything here deploys them.
 #
 #   make diff            what an apply would change: the login, bots, every realm group and realm, the website
-#   make apply           diff, confirm, apply all of it (CONTEXT=kind-forever, deprecated: use make local-up)
+#   make apply           diff, confirm, apply all of it (CONTEXT=kind-forever, deprecated: use make local-up KC_PROJECT=ltr)
 #   make realm-diff      one realm (REALM=<live group>/normal by default) or one realm group's shared parts (REALM=<group>)
 #   make realm-apply     one realm; a world server restart kicks its players: check who is online first
 #   make realm-jobs      a realm group's one-shot Jobs (REALM=<group>: game-data-sync)
@@ -95,7 +95,7 @@ endif
 # Deprecated: the kustomize targets on this machine's kind cluster. The LTR runs through kind-compose
 # (`make local-up KC_PROJECT=ltr LOCAL_SERVER_TAG=<tag>`; README, "The LTR"); these still work until they are removed.
 KUSTOMIZE_GOALS := render diff apply realm-diff realm-apply realm-jobs realm-pull secrets-copy web-diff web-apply \
-                   login-diff login-apply bots-diff bots-apply bots-jobs bots-move
+                   login-diff login-apply bots-diff bots-apply bots-jobs bots-move web-origin-secret authenticator
 ifeq ($(CONTEXT)-$(MAKELEVEL),kind-forever-0)
 ifneq ($(filter $(KUSTOMIZE_GOALS),$(MAKECMDGOALS)),)
 $(warning deprecated: $(filter $(KUSTOMIZE_GOALS),$(MAKECMDGOALS)) with CONTEXT=kind-forever (the kustomize objects on this machine). Run the LTR through kind-compose instead: make local-up KC_PROJECT=ltr$(if $(SERVER_TAG), LOCAL_SERVER_TAG=$(SERVER_TAG)) (README, "The LTR"))

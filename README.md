@@ -29,7 +29,7 @@ the buckets and the AWS profile live in your own `site.env`, and the passwords i
 | `k8s/web/` | The website: ForeverLauncher's `k8s/` at a pinned commit, plus everything in `website/` |
 | `k8s/login/` | The central login's shared parts: `login-db-tunnel`, the way in to the auth database for realms outside the cluster |
 | `k8s/jobs/` | One-shot Jobs run by hand (`rds-init`) |
-| `compose/` | The realms as compose services through kind-compose. `forever.yml` (login, live, PTR) and `ltr.yml` (the LTR) are *not committed*: `make kc-render` writes them from the realm list (`forever compose`) |
+| `compose/` | The realms as compose services through kind-compose: one file per piece, `project-<piece>.yml` (`project-login.yml`, `project-<group>.yml`, the LTR's `project-ltr.yml` and `project-ltr-login.yml`), *not committed*: `make kc-render` writes them from the realm list (`forever compose`) |
 | `app/` | Forever Control, the desktop app for server administrators (see "Forever Control") |
 | `cmd/forever/`, `command/`, `internal/` | `forever`, this checkout's own tools in Go: `realms`, `gitops`, `realm`, `authenticator`. The Makefile and Forever Control run it (`go run ./cmd/forever`); `docs/cli.md` has every command |
 | `terraform/` | The cluster, node groups, RDS, ECR, data bucket, GitHub OIDC roles |
@@ -448,8 +448,8 @@ released one logged in to live as an administrator, which lists the LTR while it
 
 **Deprecated:** applying the kustomize objects to the kind cluster (`make login-apply realm-apply
 REALM=wow-forever-ltr/<ruleset> CONTEXT=kind-forever SERVER_TAG=<tag>`, and Forever Control's local cluster). It still
-works, with a warning, until it is removed (#98); kind-compose is the one way to run the LTR. The remote cluster keeps
-its kustomize objects, deployed by Argo CD.
+works until it is removed (#98): `make` prints a warning (Forever Control shows it on an apply, not on a
+diff). kind-compose is the one way to run the LTR. The remote cluster keeps its kustomize objects, deployed by Argo CD.
 
 ## The bots' namespace
 
