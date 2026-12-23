@@ -526,12 +526,19 @@ realms only.
 ## kind-compose
 
 The realms also run as compose services, through [kind-compose](https://github.com/blairham/kind-compose), in two
-projects, each with its own compose file and its own kind-compose file:
+realm-group projects, beside a third for the bots' model, each with its own compose file and its own kind-compose file:
 
 | Project | Compose file | Runs | Targets |
 |---|---|---|---|
 | `forever` (`KC_PROJECT=forever`, the default) | `compose/forever.yml` | the login, the live group and the PTR group (locally the PTR's normal alone) | `eks` (the remote cluster, namespace `forever-compose`), `local` (namespace `forever`) |
 | `forever-ltr` (`KC_PROJECT=ltr`) | `compose/ltr.yml` | the LTR group: its own login and its normal realm (pvp, rp on request) | `local` only (namespace `forever-ltr`) |
+| `forever-bots` (`KC_PROJECT=bots`) | `compose/bots.yml` | the bots' model: `bot-chat` (Ollama, the model store), `llama-gpu` (this Mac's GPU) and `model-pull` | `local` only (namespace `bots`, as k8s/bots on EKS) |
+
+**The bots' model is its own project.** Every realm group's bot-bridge reaches it in the `bots` namespace
+(`bot-chat.bots`, or `llama-gpu.bots` on this machine, `local/local.env`), so it comes up, changes model and goes down
+without touching a realm: `make local-up KC_PROJECT=bots`, `make local-down KC_PROJECT=bots`. `make local-up` of a
+realm-group project brings it up too, unless `LOCAL_MODEL=0`; `make local-down` of one leaves it running.
+`model-pull` puts `BOT_BRIDGE_MODEL` into bot-chat's store, and llama-gpu starts once it has.
 
 **Rulesets.** On this machine the PTR and the LTR run their normal realm alone; their pvp and rp are for testing more
 than one realm, and are compose profiles (`ptr-pvp`, `ptr-rp`, `ltr-pvp`, `ltr-rp`) that `PTR_RULESETS` and
@@ -544,7 +551,7 @@ So with no remote deployment, `make local-up` runs everything on this machine; w
 runs the LTR beside it. Both projects publish the same ports on 127.0.0.1 and use the same RDS stand-in's databases,
 so run one of them at a time (`make local-down` first).
 
-Both put `compose/shared.yml` (game data and its sync, the bots' model) first, and each realm's two services (world
+Both realm-group projects put `compose/shared.yml` (game data and its sync) first, and each realm's two services (world
 server, bot-bridge) extend `compose/templates.yml`. Nothing about a realm is copied into compose: its settings are its
 `realm.env` (`env_file`, rendered with your site's values into `build/env/`), its `worldserver.conf` a config of its
 own, and its image tags its `versions.env` (as `<GROUP>_<RULESET>_WORLDSERVER_TAG`, `build/env/realm-tags.env`).
@@ -568,8 +575,9 @@ six fit the colima VM.
 ```sh
 brew install blairham/tap/kind-compose   # once (0.14.1 or later: brew upgrade kind-compose); it runs kind-aws
 make kc-config                       # the project fully resolved (KC_PROJECT=ltr: the LTR's); changes nothing
-make local-up                        # cluster, ECR images, objects, game data, databases, kind-compose up, website, model
+make local-up                        # cluster, images, objects, game data, databases, kind-compose up, website, the bots' project
 make local-up KC_PROJECT=ltr         # the LTR instead
+make local-up KC_PROJECT=bots        # the bots' model alone (make local-down KC_PROJECT=bots to stop it)
 make kc-ps KC_TARGET=local
 make local-down                      # the project's services; the cluster, databases and data stay
 make local-delete                    # everything

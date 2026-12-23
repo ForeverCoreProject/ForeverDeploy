@@ -34,19 +34,23 @@
 
 SHELL        := /bin/bash
 .SHELLFLAGS  := -eu -o pipefail -c
-# kind-compose (README, "kind-compose"): KC_PROJECT=forever (the login, live and the PTR) or ltr (the LTR, local only);
+# kind-compose (README, "kind-compose"): KC_PROJECT=forever (the login, live and the PTR), ltr (the LTR, local only) or
+# bots (the bots' model, local only);
 # KC_TARGET=eks (the remote cluster) or local (this machine's kind cluster, as every local-* target is). A local target
 # is CONTEXT=kind-forever, so its site values are this machine's (local/site.env). Set before CONTEXT is first read.
 KC_PROJECT   ?= forever
-ifeq ($(filter forever ltr,$(KC_PROJECT)),)
-$(error KC_PROJECT must be forever or ltr, not "$(KC_PROJECT)")
+ifeq ($(filter forever ltr bots,$(KC_PROJECT)),)
+$(error KC_PROJECT must be forever, ltr or bots, not "$(KC_PROJECT)")
 endif
 ifneq ($(filter local-%,$(MAKECMDGOALS)),)
 KC_TARGET    := local
 endif
-KC_TARGET    ?= $(if $(filter ltr,$(KC_PROJECT)),local,eks)
+KC_TARGET    ?= $(if $(filter ltr bots,$(KC_PROJECT)),local,eks)
 ifeq ($(KC_PROJECT)-$(KC_TARGET),ltr-eks)
 $(error the LTR (KC_PROJECT=ltr) runs on this machine's kind cluster only: KC_TARGET=local)
+endif
+ifeq ($(KC_PROJECT)-$(KC_TARGET),bots-eks)
+$(error KC_PROJECT=bots is this machine's kind cluster only (KC_TARGET=local); on EKS the bots are k8s/bots, make bots-apply)
 endif
 ifeq ($(KC_TARGET),local)
 CONTEXT      := kind-forever
@@ -384,6 +388,8 @@ compose-down: site-env build/realms
 #                        KC_TARGET=eks: the remote cluster (kc-dry-run only: kc-up and kc-down refuse it, the move from
 #                        the kustomize objects is not decided); KC_TARGET=local: all of it on this machine's kind cluster,
 #                        for when there is no remote deployment.
+#   KC_PROJECT=bots      compose/bots.yml: the bots' model (bot-chat, llama-gpu, model-pull) in the bots namespace of this
+#                        machine's kind cluster, which every realm group's bot-bridge reaches: up and down on its own.
 #   KC_PROJECT=ltr       compose/ltr.yml: the LTR group (SITE_LTR_GROUP; its own login) on this machine's kind cluster,
 #                        beside a remote deployment. Local only.
 # kc-render writes both compose files from the realm list (`forever compose`; not committed). Both read each realm's
@@ -395,12 +401,15 @@ compose-down: site-env build/realms
 # It also runs kind-aws (below), as the plugin the root kind-compose.yml requires.
 KCOMPOSE   ?= kind-compose
 KC_MIN_VERSION = 0.14.1
-KC_CONFIG   = kind-compose$(if $(filter ltr,$(KC_PROJECT)),.ltr).yml
-KC_FILE     = $(if $(filter ltr,$(KC_PROJECT)),ltr,forever).yml
-KC_NAME     = $(if $(filter ltr,$(KC_PROJECT)),forever-ltr,forever)
-KC_NS       = $(if $(filter eks,$(KC_TARGET)),forever-compose,$(KC_NAME))
+KC_BOTS     = $(filter bots,$(KC_PROJECT))
+KC_CONFIG   = kind-compose$(if $(filter forever,$(KC_PROJECT)),,.$(KC_PROJECT)).yml
+KC_FILE     = $(if $(filter forever,$(KC_PROJECT)),forever,$(KC_PROJECT)).yml
+KC_NAME     = $(if $(filter forever,$(KC_PROJECT)),forever,forever-$(KC_PROJECT))
+KC_NS       = $(if $(filter eks,$(KC_TARGET)),forever-compose,$(if $(KC_BOTS),bots,$(KC_NAME)))
+# the compose files: a realm-group project's are shared.yml and its own; the bots' only bots.yml
+KC_FILES    = $(if $(KC_BOTS),,shared.yml) $(KC_FILE)
 KC_PREFIX  := $(if $(filter %live,$(SITE_LIVE_GROUP)),$(patsubst %live,%,$(SITE_LIVE_GROUP)))
-KC_GROUPS   = $(if $(filter ltr,$(KC_PROJECT)),$(SITE_LTR_GROUP),$(SITE_LIVE_GROUP) $(SITE_PTR_GROUP))
+KC_GROUPS   = $(if $(KC_BOTS),,$(if $(filter ltr,$(KC_PROJECT)),$(SITE_LTR_GROUP),$(SITE_LIVE_GROUP) $(SITE_PTR_GROUP)))
 KC_REALMS   = $(foreach g,$(KC_GROUPS),$(patsubst $(REALMS_DIR)/%/realm.env,%,$(wildcard $(REALMS_DIR)/$(g)/*/realm.env)))
 # Which rulesets of the PTR and the LTR run. Normal always; pvp and rp only for testing more than one realm, as compose
 # profiles (ptr-pvp, ltr-rp, ...). The PTR runs all three on the remote cluster and normal alone on this machine; the LTR
@@ -419,7 +428,8 @@ $(if $(wildcard $(REALMS_DIR)/$(SITE_LTR_GROUP)/.),$(foreach r,$(LTR_RULESETS),$
 # the realms this project runs: live's all, the PTR's and the LTR's chosen rulesets
 KC_RUNNING  = $(foreach r,$(KC_REALMS),$(if $(or $(filter $(SITE_LIVE_GROUP)/%,$(r)),\
                 $(filter $(foreach s,$(PTR_RULESETS),$(SITE_PTR_GROUP)/$(s)),$(r)),$(filter $(foreach s,$(LTR_RULESETS),$(SITE_LTR_GROUP)/$(s)),$(r))),$(r)))
-# the local target also runs the bots' model on this Mac's GPU (llama-gpu, compose/shared.yml; LOCAL_MODEL=0 leaves it out)
+# make local-up of a realm-group project also brings up the bots' project (LOCAL_MODEL=0 leaves it out), whose local-gpu
+# profile serves the model on this Mac's GPU (llama-gpu, compose/bots.yml)
 LOCAL_MODEL ?= 1
 # LOCAL_SERVER_TAG=<tag>: every world server and the login of a local project on that server image (one in docker, e.g.
 # a branch's build) instead of the pinned release
@@ -435,16 +445,16 @@ KC_ENV      = --env-file build/env/versions.env --env-file build/env/flavors_for
               $(if $(filter local,$(KC_TARGET)),--env-file local/site.env) --env-file $(SECRETS) \
               --env-file build/env/realm-tags.env $(if $(filter local,$(KC_TARGET)),--env-file local/local.env)
 # the profiles: the bots' model on this Mac's GPU, and each running PTR or LTR realm but normal (<group>-<ruleset>)
-KC_PROFILE_LIST = $(if $(filter local,$(KC_TARGET)),$(if $(filter 1,$(LOCAL_MODEL)),local-gpu)) \
+KC_PROFILE_LIST = $(if $(KC_BOTS),local-gpu) \
                   $(foreach r,$(KC_RUNNING),$(if $(filter $(SITE_LIVE_GROUP)/% %/normal,$(r)),,$(subst /,-,$(r:$(KC_PREFIX)%=%))))
 KC_PROFILES = $(foreach p,$(KC_PROFILE_LIST),-profile $(p))
 KC          = $(KCOMPOSE) -c build/$(KC_CONFIG) -target $(KC_TARGET) $(KC_ENV) $(KC_PROFILES)
 # the same files through docker compose, for what only it answers (config --images)
-KC_DOCKER   = docker compose --project-directory compose -p $(KC_NAME) $(KC_ENV) -f compose/shared.yml -f compose/$(KC_FILE) \
+KC_DOCKER   = docker compose --project-directory compose -p $(KC_NAME) $(KC_ENV) $(foreach f,$(KC_FILES),-f compose/$(f)) \
               $(foreach p,$(KC_PROFILE_LIST),--profile $(p))
 
 .PHONY: kc-render kc-config kc-up kc-down kc-ps local-up local-login local-down local-delete local-cluster local-images \
-        local-objects local-data local-db local-web local-model kind-compose-version
+        local-objects local-data local-db local-web kind-compose-version
 
 # build/<kind-compose file> and build/env/: the project's targets, its realms' settings and the image tags, with your
 # site's values filled in. A realm's image tags become <GROUP>_<RULESET>_WORLDSERVER_TAG and _BOT_BRIDGE_TAG
@@ -532,10 +542,12 @@ build/kind-aws.yml: local/kind-aws.yml build/site.sed
 	@$(SUBST) local/kind-aws.yml | sed 's/LOCAL_WEB_PORT/$(LOCAL_WEB_PORT)/' | $(NO_TOKENS) \
 	  $(if $(SITE_ECR),,| yq 'del(.ecr)') > $@
 
-local-up: local-cluster local-images local-objects local-data local-db
+# A realm-group project: its objects, data and databases, its services, its website and login API, then the bots'
+# project (LOCAL_MODEL=0: not). KC_PROJECT=bots: the bots' model alone.
+local-up: local-cluster local-images $(if $(KC_BOTS),,local-objects local-data local-db)
 	$(MAKE) --no-print-directory kc-up KC_TARGET=local KC_PROJECT=$(KC_PROJECT)
-	$(MAKE) --no-print-directory local-web local-login KC_PROJECT=$(KC_PROJECT)
-	$(if $(filter 1,$(LOCAL_MODEL)),$(MAKE) --no-print-directory local-model KC_PROJECT=$(KC_PROJECT))
+	$(if $(KC_BOTS),,$(MAKE) --no-print-directory local-web local-login KC_PROJECT=$(KC_PROJECT))
+	$(if $(KC_BOTS),,$(if $(filter 1,$(LOCAL_MODEL)),$(MAKE) --no-print-directory local-up KC_PROJECT=bots))
 
 local-down:
 	$(MAKE) --no-print-directory kc-down KC_TARGET=local KC_PROJECT=$(KC_PROJECT)
@@ -573,15 +585,6 @@ local-login:
 	  '  ports: [{ name: rest, port: $(LOCAL_LOGIN_PORT), targetPort: 8081 }]' | $(LOCAL_KUBECTL) apply -f - >/dev/null
 	@echo "login API on https://127.0.0.1:$(LOCAL_LOGIN_PORT) (and 8081)"
 
-# The bots' model: pulled into bot-chat's store (a new cluster has none, and llama-gpu cannot start without it), then
-# llama-gpu restarted to load it. BOT_BRIDGE_MODEL from local/local.env when it sets one, else the first realm's.
-local-model:
-	@model=$$(sed -n 's/^BOT_BRIDGE_MODEL=//p' local/local.env $(REALMS_DIR)/$(LOCAL_FIRST)/realm.env | head -1); \
-	  [ -n "$$model" ] || { echo "no BOT_BRIDGE_MODEL in local/local.env or $(REALMS_DIR)/$(LOCAL_FIRST)/realm.env" >&2; exit 1; }; \
-	  $(LOCAL_KUBECTL) wait --for=condition=ready pod -l kind-compose/service=bot-chat --timeout=300s >/dev/null && \
-	  $(LOCAL_KUBECTL) exec sts/bot-chat -- ollama pull "$$model" >/dev/null && \
-	  $(LOCAL_KUBECTL) delete pod -l kind-compose/service=llama-gpu --wait=false >/dev/null && \
-	  echo "$$model is in bot-chat's store; llama-gpu restarted to load it"
 
 # The cluster and its stand-ins (RDS, S3, Pod Identity, the NLB class, the gpu node group, metrics-server). RDS's
 # master password is secrets.env's, as on AWS.
@@ -606,8 +609,8 @@ kind-compose-version:
 # an image there needs nothing. Either way, one only in docker (a branch's build, LOCAL_SERVER_TAG / LOCAL_WEB_TAG) is
 # `kind-aws push`ed (ECR) or `kind-aws load`ed into every node from there, and one in neither stops here.
 local-images: kind-compose-version kc-render build/kind-aws.yml
-	@imgs=$$( { $(KC_DOCKER) config --images; $(LOCAL_WEB_IMAGE); } | grep '^$(SITE_REGISTRY)/' | sort -u); \
-	[ -n "$$imgs" ] || { echo "no $(SITE_REGISTRY) images in the compose files" >&2; exit 1; }; \
+	@imgs=$$( { $(KC_DOCKER) config --images; $(if $(KC_BOTS),,$(LOCAL_WEB_IMAGE);) } | grep '^$(SITE_REGISTRY)/' | sort -u || true); \
+	[ -n "$$imgs" ] || [ -n "$(KC_BOTS)" ] || { echo "no $(SITE_REGISTRY) images in the compose files" >&2; exit 1; }; \
 	port=$$(yq '.ecr.port // 5001' build/kind-aws.yml); \
 	$(if $(SITE_ECR),aws ecr get-login-password | docker login --username AWS --password-stdin $(SITE_REGISTRY) >/dev/null || exit 1;) \
 	local=; \
