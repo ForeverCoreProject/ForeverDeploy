@@ -1,0 +1,7 @@
+# The kind-compose plugins this repository runs, pinned in kind-compose.lock beside it: kind-aws, which builds and
+# serves the local cluster (local/kind-aws.yml). The Makefile runs it as `kind-compose plugin exec kind-aws --` from
+# this directory, where kind-compose finds this file. The projects themselves are compose/kind-compose*.yml.
+# After changing the constraint: kind-compose update, and commit the lock.
+requires:
+  providers:
+    kind-compose/provider/kind-aws: "^0.17"

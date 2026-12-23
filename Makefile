@@ -391,7 +391,10 @@ compose-down: site-env build/realms
 # and keys drop what the groups' names share (KC_PREFIX, SITE_LIVE_GROUP less its "live", or nothing when it does not
 # end in "live": the live group's pvp is live-pvp, LIVE_PVP_...).
 # KC_PROJECT, KC_TARGET and CONTEXT are set at the top of this file (a local target is always CONTEXT=kind-forever).
-KCOMPOSE   ?= go run github.com/blairham/kind-compose/cmd/kind-compose@v0.2.0
+# kind-compose itself: brew install blairham/tap/kind-compose, KC_MIN_VERSION or later (kind-compose-version checks).
+# It also runs kind-aws (below), as the plugin the root kind-compose.yml requires.
+KCOMPOSE   ?= kind-compose
+KC_MIN_VERSION = 0.14.1
 KC_CONFIG   = kind-compose$(if $(filter ltr,$(KC_PROJECT)),.ltr).yml
 KC_FILE     = $(if $(filter ltr,$(KC_PROJECT)),ltr,forever).yml
 KC_NAME     = $(if $(filter ltr,$(KC_PROJECT)),forever-ltr,forever)
@@ -441,12 +444,12 @@ KC_DOCKER   = docker compose --project-directory compose -p $(KC_NAME) $(KC_ENV)
               $(foreach p,$(KC_PROFILE_LIST),--profile $(p))
 
 .PHONY: kc-render kc-config kc-up kc-down kc-ps local-up local-login local-down local-delete local-cluster local-images \
-        local-objects local-data local-db local-web local-model kind-aws-version
+        local-objects local-data local-db local-web local-model kind-compose-version
 
 # build/<kind-compose file> and build/env/: the project's targets, its realms' settings and the image tags, with your
 # site's values filled in. A realm's image tags become <GROUP>_<RULESET>_WORLDSERVER_TAG and _BOT_BRIDGE_TAG
 # (the live group's pvp: LIVE_PVP_...), since interpolation has one value per name and each realm pins its own.
-kc-render: build/site.sed build/realms
+kc-render: kind-compose-version build/site.sed build/realms
 	@$(FOREVER) compose -site=$(SITE_DIR) -realms=$(REALMS_DIR)
 	@mkdir -p build/env
 	@$(SUBST) compose/$(KC_CONFIG) | $(NO_TOKENS) | yq '.compose |= map("../compose/" + .)' > build/$(KC_CONFIG)
@@ -487,9 +490,10 @@ kc-ps: kc-render
 #                                  127.0.0.1 and share the RDS stand-in's databases: run one at a time (local-down first).
 #   make local-down                the project's services (the cluster, its databases and data stay)
 #   make local-delete              the whole cluster (and its kind-forever context)
-# kind-aws itself: brew install blairham/tap/kind-aws (or KIND_AWS=<path> for a checkout's build), 0.2.0 or later for
-# its ECR and ALB stand-ins (kind-aws-version checks)
-KIND_AWS       ?= kind-aws
+# kind-aws itself: a kind-compose plugin (kind-compose/provider/kind-aws), at the version kind-compose.lock pins for the
+# root kind-compose.yml's requires (fetched and its signature checked on first use). To run a kind-aws checkout's
+# build instead: kind-compose dev link kind-compose/provider/kind-aws <its build> (kind-compose dev unlink to go back).
+KIND_AWS       ?= $(KCOMPOSE) plugin exec kind-aws --
 KE              = $(KIND_AWS) -c build/kind-aws.yml
 LOCAL_KUBECTL   = kubectl --context kind-forever -n $(KC_NS)
 # the remote cluster, read-only from here: the login's certificates are copied from it
@@ -521,8 +525,12 @@ LOCAL_WEB_YQ    = $(foreach e,$(LOCAL_WEB_ENV),| yq '(select(.kind == "Deploymen
 
 # Rebuilt every time: LOCAL_WEB_PORT is a make variable, which no file's date records
 .PHONY: build/kind-aws.yml
+# The ecr: section only when SITE_REGISTRY is an ECR registry: kind-aws's ECR stand-in takes ECR hosts only, and the
+# nodes pull any other registry's (public) images from it directly, as EKS's do.
+SITE_ECR = $(findstring .dkr.ecr.,$(SITE_REGISTRY))
 build/kind-aws.yml: local/kind-aws.yml build/site.sed
-	@$(SUBST) local/kind-aws.yml | sed 's/LOCAL_WEB_PORT/$(LOCAL_WEB_PORT)/' | $(NO_TOKENS) > $@
+	@$(SUBST) local/kind-aws.yml | sed 's/LOCAL_WEB_PORT/$(LOCAL_WEB_PORT)/' | $(NO_TOKENS) \
+	  $(if $(SITE_ECR),,| yq 'del(.ecr)') > $@
 
 local-up: local-cluster local-images local-objects local-data local-db
 	$(MAKE) --no-print-directory kc-up KC_TARGET=local KC_PROJECT=$(KC_PROJECT)
@@ -577,37 +585,42 @@ local-model:
 
 # The cluster and its stand-ins (RDS, S3, Pod Identity, the NLB class, the gpu node group, metrics-server). RDS's
 # master password is secrets.env's, as on AWS.
-local-cluster: kind-aws-version build/kind-aws.yml
+local-cluster: kind-compose-version build/kind-aws.yml
 	@set -a; . $(SECRETS); set +a; $(KE) create
 
-# kind-aws before 0.2.0 has no alb: section (and before 0.1.0 no ecr:); it would stop at "unknown field" instead of
-# saying so. trust came with the ALB stand-in, so it tells them apart.
-kind-aws-version:
-	@$(KIND_AWS) trust -h >/dev/null 2>&1 || \
-	  { echo "$(KIND_AWS) has no ALB stand-in; local/kind-aws.yml needs 0.2.0 or later: brew upgrade kind-aws" >&2; exit 1; }
+# kind-compose KC_MIN_VERSION or later (plugin exec, the lock's format), and kind-aws at the lock's version: fetched and
+# verified when this machine lacks it, and an error, not a new pin, when the lock does not answer the requirement.
+kind-compose-version:
+	@v=$$($(KCOMPOSE) version 2>/dev/null | awk '{print $$NF}'); \
+	  [ -n "$$v" ] || { echo "no $(KCOMPOSE): brew install blairham/tap/kind-compose" >&2; exit 1; }; \
+	  [ "$$(printf '%s\n%s\n' $(KC_MIN_VERSION) "$${v#v}" | sort -V | head -1)" = $(KC_MIN_VERSION) ] || \
+	  { echo "$(KCOMPOSE) $$v is older than $(KC_MIN_VERSION): brew upgrade kind-compose" >&2; exit 1; }
+	@$(KCOMPOSE) init -locked >/dev/null
 
-# The images the project runs, put into kind-aws's ECR stand-in under their ECR names, from which every node pulls
-# them as it would from ECR. One in SITE_REGISTRY is copied registry to registry (an ECR one needs AWS_PROFILE; a
-# public GHCR one needs nothing), not pulled into docker
-# and `kind-aws push`ed: that push runs `docker save --platform`, which docker's containerd image store refuses for an
-# image whose layers a pull found already on disk (#60), and it costs a multi-GB pull. One only in docker (a branch's
-# build, LOCAL_SERVER_TAG / LOCAL_WEB_TAG) is `kind-aws push`ed from there. The stand-in listens on 127.0.0.1 at the
-# ecr: section's port (kind-aws's default 5001); an image already there is not copied again.
-local-images: kind-aws-version kc-render build/kind-aws.yml
+# The images the project runs, where the nodes find them. With an ECR SITE_REGISTRY, in kind-aws's ECR stand-in under
+# their ECR names, from which every node pulls them as it would from ECR: one in the registry is copied registry to
+# registry (with AWS_PROFILE), not pulled into docker and `kind-aws push`ed: that push runs `docker save --platform`,
+# which docker's containerd image store refuses for an image whose layers a pull found already on disk (#60), and it
+# costs a multi-GB pull. The stand-in listens on 127.0.0.1 at the ecr: section's port (kind-aws's default 5001); an
+# image already there is not copied again. With any other (public) registry, GHCR's, the nodes pull from it directly:
+# an image there needs nothing. Either way, one only in docker (a branch's build, LOCAL_SERVER_TAG / LOCAL_WEB_TAG) is
+# `kind-aws push`ed (ECR) or `kind-aws load`ed into every node from there, and one in neither stops here.
+local-images: kind-compose-version kc-render build/kind-aws.yml
 	@imgs=$$( { $(KC_DOCKER) config --images; $(LOCAL_WEB_IMAGE); } | grep '^$(SITE_REGISTRY)/' | sort -u); \
 	[ -n "$$imgs" ] || { echo "no $(SITE_REGISTRY) images in the compose files" >&2; exit 1; }; \
 	port=$$(yq '.ecr.port // 5001' build/kind-aws.yml); \
-	case "$(SITE_REGISTRY)" in *.dkr.ecr.*) aws ecr get-login-password | docker login --username AWS --password-stdin $(SITE_REGISTRY) >/dev/null || exit 1;; esac; \
+	$(if $(SITE_ECR),aws ecr get-login-password | docker login --username AWS --password-stdin $(SITE_REGISTRY) >/dev/null || exit 1;) \
 	local=; \
 	for i in $$imgs; do \
 	  dst=127.0.0.1:$$port/$${i#$(SITE_REGISTRY)/}; \
-	  if docker buildx imagetools inspect $$dst >/dev/null 2>&1; then echo "$$dst: already there"; \
+	  if [ -n "$(SITE_ECR)" ] && docker buildx imagetools inspect $$dst >/dev/null 2>&1; then echo "$$dst: already there"; \
 	  elif docker buildx imagetools inspect $$i >/dev/null 2>&1; then \
-	    echo "$$i -> $$dst"; docker buildx imagetools create --prefer-index=false --tag $$dst $$i >/dev/null || exit 1; \
+	    if [ -n "$(SITE_ECR)" ]; then echo "$$i -> $$dst"; docker buildx imagetools create --prefer-index=false --tag $$dst $$i >/dev/null || exit 1; \
+	    else echo "$$i: the nodes pull it"; fi; \
 	  elif docker image inspect $$i >/dev/null 2>&1; then local="$$local $$i"; \
-	  else echo "$$i is neither in ECR nor in docker" >&2; exit 1; fi; \
+	  else echo "$$i is neither in $(SITE_REGISTRY) nor in docker" >&2; exit 1; fi; \
 	done; \
-	[ -z "$$local" ] || $(KE) push $$local
+	[ -z "$$local" ] || $(KE) $(if $(SITE_ECR),push,load) $$local
 
 # The objects the compose files take as given: the project's namespace, the game-data-sync service account (Pod
 # Identity, local/kind-aws.yml), the login's certificates copied from the remote cluster's forever-certs Secret

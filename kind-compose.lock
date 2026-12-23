@@ -1,0 +1,13 @@
+plugins:
+  ghcr.io/blairham/kind-compose/provider/kind-aws:
+    version: 0.17.0
+    constraint: ^0.17
+    digest: sha256:82b7698ee2af6b8d6192de07ed6720b786f4021a1b60ddc13916184e742a09ed
+    platforms:
+      darwin/arm64: sha256:8669f212e0e8c66dda2ce902a5b87a6dae3a668e2f28ac6a0355a7809eec2034
+    signer:
+      issuer: https://token.actions.githubusercontent.com
+      identity: https://github.com/blairham/kind-aws/.github/workflows/publish-plugin.yml@refs/tags/v0.17.0
+platforms:
+  - darwin/arm64
+version: 1
