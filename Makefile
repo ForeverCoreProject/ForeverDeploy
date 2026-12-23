@@ -2,12 +2,12 @@
 # Nothing here builds images (ForeverCore and ForeverLauncher do); everything here deploys them.
 #
 #   make diff            what an apply would change: the login, bots, every realm group and realm, the website
-#   make apply           diff, confirm, apply all of it (CONTEXT=kind-forever: the same on this machine's kind cluster)
+#   make apply           diff, confirm, apply all of it (CONTEXT=kind-forever, deprecated: use make local-up)
 #   make realm-diff      one realm (REALM=<live group>/normal by default) or one realm group's shared parts (REALM=<group>)
 #   make realm-apply     one realm; a world server restart kicks its players: check who is online first
 #   make realm-jobs      a realm group's one-shot Jobs (REALM=<group>: game-data-sync)
 #   make realm-pull      copy settings edited in the cluster (admin API, Bots tab, news) back into the repo
-#   SERVER_TAG=<tag>     with CONTEXT=kind-forever: try a server build (every world server and bnetserver at <tag>)
+#   SERVER_TAG=<tag>     deprecated (CONTEXT=kind-forever only): use make local-up KC_PROJECT=ltr LOCAL_SERVER_TAG=<tag>
 #   make secrets-copy    the realms' Secret (forever-secrets) from the login's namespace into each realm namespace
 #   make web-origin-secret  secrets.env's WEB_ORIGIN_SECRET into forever-web-secrets (CLIENT_IP_SECRET), as CloudFront sends it
 #   make web-diff        the website only
@@ -30,7 +30,8 @@
 #   make kargo-stop      close its port-forward to kargo-api
 #   make app             Forever Control (app/): realms, deploys and accounts in a window, for server administrators
 #   make local-up        everything (login, live, PTR) on an EKS-shaped kind cluster on this machine (local/kind-aws.yml)
-#                        KC_PROJECT=ltr: the LTR there instead, beside a remote deployment
+#                        KC_PROJECT=ltr: the LTR there instead, beside a remote deployment; LOCAL_SERVER_TAG=<tag>:
+#                        try a server build. This is how to test a change before it is released.
 
 SHELL        := /bin/bash
 .SHELLFLAGS  := -eu -o pipefail -c
@@ -89,6 +90,15 @@ SERVER_TAG   ?=
 ifneq ($(SERVER_TAG),)
 ifneq ($(CONTEXT),kind-forever)
 $(error SERVER_TAG is for CONTEXT=kind-forever only; live versions come from versions.env)
+endif
+endif
+# Deprecated: the kustomize targets on this machine's kind cluster. The LTR runs through kind-compose
+# (`make local-up KC_PROJECT=ltr LOCAL_SERVER_TAG=<tag>`; README, "The LTR"); these still work until they are removed.
+KUSTOMIZE_GOALS := render diff apply realm-diff realm-apply realm-jobs realm-pull secrets-copy web-diff web-apply \
+                   login-diff login-apply bots-diff bots-apply bots-jobs bots-move
+ifeq ($(CONTEXT)-$(MAKELEVEL),kind-forever-0)
+ifneq ($(filter $(KUSTOMIZE_GOALS),$(MAKECMDGOALS)),)
+$(warning deprecated: $(filter $(KUSTOMIZE_GOALS),$(MAKECMDGOALS)) with CONTEXT=kind-forever (the kustomize objects on this machine). Run the LTR through kind-compose instead: make local-up KC_PROJECT=ltr$(if $(SERVER_TAG), LOCAL_SERVER_TAG=$(SERVER_TAG)) (README, "The LTR"))
 endif
 endif
 RENDER       = render_() { $(KUSTOMIZE) "$$1" | $(SUBST) | $(NO_TOKENS) $(if $(SERVER_TAG),| sed -E 's\#(/forever-trinitycore):[^ "]+\#\1:$(SERVER_TAG)\#'); }; render_
