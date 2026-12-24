@@ -163,15 +163,12 @@ fn plain(notes: &str) -> String {
     lines.join("\n")
 }
 
-/// The GitHub owner of a source's releases: the launcher moved to the ForeverCoreProject organization. The server's
-/// releases stay blairham/ForeverCore's (archived, still readable) until ForeverCoreProject/ForeverCore publishes its
-/// first release, 0.1.45; then this, and website/web.env's PATCH_NOTES_REPO, move there.
-fn owner(source: &str) -> &'static str {
-    if source == CORE { "blairham" } else { "ForeverCoreProject" }
-}
+/// The GitHub owner of every source's releases. The server's releases moved here from blairham/ForeverCore (archived)
+/// with 0.1.45, the first ForeverCoreProject/ForeverCore published.
+const OWNER: &str = "ForeverCoreProject";
 
 async fn releases(source: &str) -> Result<Vec<Release>> {
-    let path = format!("repos/{}/{source}/releases?per_page=50", owner(source));
+    let path = format!("repos/{OWNER}/{source}/releases?per_page=50");
     parse_releases(&run::output("gh", &["api", &path], None).await?)
 }
 
