@@ -106,9 +106,11 @@ Instead of `make …-apply` from your machine, the cluster can deploy itself fro
 - **Kargo** finds each new server build in your registry and makes it a **freight**: the world server and the bot bridge
   at one version. A build is a freight only once both images exist, so a half-pushed build never goes out. A **promotion**
   commits the freight's versions to your site repo and has Argo CD sync the apps it changed.
-- **Stages:** `ptr`, the realm groups whose name ends in `-ptr`, gets every new freight by itself. `live`, every other
-  realm group plus the login, takes only freight that has passed `ptr`, and only when someone promotes it. Without a
-  `-ptr` group, `live` takes freight straight from the registry, still only by hand.
+- **Stages:** `ptr`, the realm groups whose name ends in `-ptr`, runs ForeverCore's release candidates
+  (`vX.Y.Z-rc.N`, warehouse `server-rc`) and gets every new one by itself. `live`, every other realm group plus the
+  login, runs only final versions (`vX.Y.Z`, warehouse `server`), and only when someone promotes one. A final version
+  is the rc PTR ran, tagged again by ForeverCore's **Promote to live** workflow: the same images under a new tag, so
+  its freight is new but its build is not. Without a `-ptr` group there is no `server-rc` warehouse.
 - **Forever Control** will be the front end: the freight and the stages, and a promotion to live after checking who is online.
 
 What changes, and who changes it:
