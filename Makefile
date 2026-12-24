@@ -8,6 +8,9 @@
 #   make realm-jobs      a realm group's one-shot Jobs (REALM=<group>: game-data-sync)
 #   make realm-pull      copy settings edited in the cluster (admin API, Bots tab, news) back into the repo
 #   SERVER_TAG=<tag>     deprecated (CONTEXT=kind-forever only): use make local-up KC_PROJECT=ltr LOCAL_SERVER_TAG=<tag>
+#   make certs           your own login certificates and their CA in your site (certs/; RENEW=1: a new server certificate)
+#   make certs-secret    forever-certs in the login's namespace from your site's certs/
+#   make data-upload     the game data extracted from your client (GAME_DATA=<dir>) into your bucket
 #   make secrets-copy    the realms' Secret (forever-secrets) from the login's namespace into each realm namespace
 #   make web-origin-secret  secrets.env's WEB_ORIGIN_SECRET into forever-web-secrets (CLIENT_IP_SECRET), as CloudFront sends it
 #   make web-diff        the website only
@@ -173,7 +176,7 @@ site-env: build/site.sed
 	@for f in $(ENV_SOURCES); do s=$$f; case $$f in realms/*) s=$(REALMS_DIR)/$${f#realms/};; esac; \
 	  $(SUBST) $$s > build/env/$$(echo $$f | tr / _); done
 
-.PHONY: help render diff apply realm-diff realm-apply realm-jobs realm-pull secrets-copy web-diff web-apply versions \
+.PHONY: help render diff apply realm-diff realm-apply realm-jobs realm-pull secrets-copy certs certs-secret data-upload web-diff web-apply versions \
         tf-init tf-plan tf-apply compose-config compose-up compose-down kc-dry-run login-diff login-apply bots-diff bots-apply bots-jobs bots-move
 
 help:
@@ -259,6 +262,33 @@ realm-jobs: realms build/site.sed
 	@$(RENDER) $(BASES)/$(REALM_GROUP) | $(ONLY_JOBS) | yq 'select("$(JOB)" == "" or .metadata.name == "$(JOB)")' > build/jobs.yaml
 	@for j in $$(yq '.metadata.name' build/jobs.yaml | grep -v '^---$$'); do $(RKUBECTL) -n $(REALM_GROUP) delete job "$$j" --ignore-not-found; done
 	@$(RKUBECTL) apply -f build/jobs.yaml
+
+# The login's certificates (internal/certs, `forever certs`): your own root CA and bnetserver's certificate, in your
+# site's certs/ (keep it out of git). An existing CA is kept: every launcher is built with it (FOREVER_CA_CERT).
+SITE_CERT    = $(SITE_DIR)/certs/forever.cert.pem
+SITE_KEY     = $(SITE_DIR)/certs/forever.key.pem
+SITE_CA      = $(SITE_DIR)/certs/ca/forever_root_ca.crt
+CERTS_SECRET = $(1) create secret generic forever-certs --from-file=forever.cert.pem="$(SITE_CERT)" \
+               --from-file=forever.key.pem="$(SITE_KEY)" --dry-run=client -o yaml | $(1) apply -f - >/dev/null && \
+               echo "forever-certs from $(SITE_DIR)/certs"
+certs:
+	@$(FOREVER) certs -site=$(SITE_DIR) $(if $(RENEW),-renew)
+
+# forever-certs in the login's namespace from your site's certs/, for a new deployment or a renewed certificate
+# (bnetserver reads it at start: `kubectl rollout restart deploy/bnetserver` after a renewal)
+certs-secret:
+	@test -f "$(SITE_CERT)" || { echo "no $(SITE_CERT): make certs first" >&2; exit 1; }
+	@$(call CERTS_SECRET,$(KUBECTL))
+
+# The game data you extracted from your client (GAME_DATA=<dir>: dbc/, maps/, vmaps/, mmaps/) into your bucket's data/,
+# where every realm group's game-data-sync copies it from (README, "Game data"). Then make realm-jobs REALM=<group>.
+GAME_DATA       ?=
+GAME_DATA_CHECK  = for d in dbc maps vmaps; do [ -d "$(GAME_DATA)/$$d" ] || \
+                     { echo "$(GAME_DATA)/$$d is missing: GAME_DATA is the folder holding dbc/, maps/, vmaps/ and mmaps/" >&2; exit 1; }; done
+data-upload:
+	@[ -n "$(GAME_DATA)" ] || { echo "give GAME_DATA=<the folder extracted from your client>" >&2; exit 1; }
+	@$(GAME_DATA_CHECK)
+	aws s3 sync "$(GAME_DATA)" "s3://$(SITE_DATA_BUCKET)/data/" --only-show-errors
 
 # The realms' database password: created by hand in the login's namespace, SITE_LOGIN_NAMESPACE (README, "Your site"), copied from there
 secrets-copy:
@@ -696,14 +726,21 @@ local-images: kind-compose-version kc-render build/kind-aws.yml
 	[ -z "$$local" ] || $(KE) $(if $(SITE_ECR),push,load) $$local
 
 # The objects the piece's compose files take as given: its namespace; a group's game-data-sync service account (Pod
-# Identity, local/kind-aws.yml); a login's certificates, copied from the remote cluster's forever-certs Secret
-# (read-only there), and the Secret k8s/jobs/rds-init.yaml reads; and forever-secrets, all from secrets.env.
+# Identity, local/kind-aws.yml); a login's certificates (forever-certs) and the Secret k8s/jobs/rds-init.yaml reads;
+# and forever-secrets, all from secrets.env. The certificates are your site's (certs/, `make certs`) when it has them;
+# else the remote cluster's forever-certs (read-only there), when this machine has its context (REMOTE_CONTEXT); else
+# new ones are made in your site first, so a machine with no remote deployment needs nothing but the site folder.
 local-objects: build/site.sed
 	@kubectl --context kind-forever create namespace $(KC_NS) --dry-run=client -o yaml | kubectl --context kind-forever apply -f - >/dev/null
 	$(if $(KC_GROUP),@$(LOCAL_KUBECTL) create serviceaccount game-data-sync --dry-run=client -o yaml | $(LOCAL_KUBECTL) apply -f - >/dev/null)
-	@[ -z "$(KC_LOGIN)" ] || $(LOCAL_KUBECTL) get secret forever-certs >/dev/null 2>&1 || \
-	  kubectl --context $(REMOTE_CONTEXT) -n $(NAMESPACE) get secret forever-certs -o json | \
-	  jq '{apiVersion, kind, type, data, metadata: {name: .metadata.name}}' | $(LOCAL_KUBECTL) apply -f -
+	@[ -z "$(KC_LOGIN)" ] || $(LOCAL_KUBECTL) get secret forever-certs >/dev/null 2>&1 || { \
+	  if [ ! -f "$(SITE_CERT)" ] && kubectl config get-contexts $(REMOTE_CONTEXT) >/dev/null 2>&1; then \
+	    kubectl --context $(REMOTE_CONTEXT) -n $(NAMESPACE) get secret forever-certs -o json | \
+	    jq '{apiVersion, kind, type, data, metadata: {name: .metadata.name}}' | $(LOCAL_KUBECTL) apply -f -; \
+	  else \
+	    [ -f "$(SITE_CERT)" ] || $(FOREVER) certs -site=$(SITE_DIR) || exit 1; \
+	    $(call CERTS_SECRET,$(LOCAL_KUBECTL)); \
+	  fi; }
 	@set -a; . $(SECRETS); set +a; \
 	  $(LOCAL_KUBECTL) create secret generic forever-secrets --from-literal=DB_PASSWORD="$$DB_PASSWORD" \
 	    --dry-run=client -o yaml | $(LOCAL_KUBECTL) apply -f - >/dev/null; \
@@ -712,12 +749,20 @@ local-objects: build/site.sed
 	@echo "objects ready in $(KC_NS)"
 endif
 
-# The game data: downloaded once from the real bucket (read-only) into build/game-data, then put in the local bucket
-# of the same name, which each group's game-data-sync copies from with its Pod Identity credentials, as on EKS.
+# The game data, put in the local bucket of the real one's name, which each group's game-data-sync copies from with
+# its Pod Identity credentials, as on EKS. From GAME_DATA=<dir> (the folder you extracted from your client: dbc/,
+# maps/, vmaps/, mmaps/; README, "Game data") when given, which needs no AWS; else downloaded once from the real bucket
+# (read-only) into build/game-data.
 local-data: build/kind-aws.yml
+ifneq ($(GAME_DATA),)
+	@$(GAME_DATA_CHECK)
+	$(KE) s3 sync "$(GAME_DATA)" "s3://$(SITE_DATA_BUCKET)/data"
+else
 	@mkdir -p build/game-data
-	aws s3 sync "s3://$(SITE_DATA_BUCKET)/data/" build/game-data/ --only-show-errors
+	@[ -n "$$(ls -A build/game-data 2>/dev/null)" ] || [ -n "$(AWS_PROFILE)" ] || { echo "no game data: give GAME_DATA=<the folder extracted from your client> (README, \"Game data\")" >&2; exit 1; }
+	$(if $(AWS_PROFILE),aws s3 sync "s3://$(SITE_DATA_BUCKET)/data/" build/game-data/ --only-show-errors)
 	$(KE) s3 sync build/game-data "s3://$(SITE_DATA_BUCKET)/data"
+endif
 
 # The databases and the trinity user on the RDS stand-in: the same Job as on RDS (k8s/jobs/rds-init.yaml), in the
 # login's namespace
@@ -758,7 +803,11 @@ app-shared:
 	@cp -R build/launcher/app/ui/style.css build/launcher/app/ui/login.css build/launcher/app/ui/art app/ui/shared/
 	@cp -R build/launcher/app/src-tauri/icons app/src-tauri/icons
 
-# The certificate (public) the login server's TLS is checked against, from the launcher's build variables
+# The certificate (public) the login server's TLS is checked against: your site's own CA (make certs) when it has one,
+# else the launcher's build variable (FOREVER_CA_CERT in LAUNCHER_CA_REPO, which you need read access to)
+LAUNCHER_CA_REPO ?= ForeverCoreProject/ForeverLauncher
 app-ca:
-	@test -f "$(SITE_DIR)/forever_root_ca.crt" || { c=$$(gh variable get FOREVER_CA_CERT -R ForeverCoreProject/ForeverLauncher) && \
-	  printf '%s\n' "$$c" > "$(SITE_DIR)/forever_root_ca.crt" && echo "wrote $(SITE_DIR)/forever_root_ca.crt"; }
+	@test -f "$(SITE_DIR)/forever_root_ca.crt" || { \
+	  if [ -f "$(SITE_CA)" ]; then cp "$(SITE_CA)" "$(SITE_DIR)/forever_root_ca.crt"; \
+	  else c=$$(gh variable get FOREVER_CA_CERT -R $(LAUNCHER_CA_REPO)) && printf '%s\n' "$$c" > "$(SITE_DIR)/forever_root_ca.crt"; fi && \
+	  echo "wrote $(SITE_DIR)/forever_root_ca.crt"; }

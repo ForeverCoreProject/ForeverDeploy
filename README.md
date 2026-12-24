@@ -38,15 +38,61 @@ the buckets and the AWS profile live in your own `site.env`, and the passwords i
 
 ## Your site
 
-The repo describes the deployment; your **site** fills in what is yours. Four files, all outside git, in
-`~/.config/forever/eks/` (or wherever `SITE_DIR` points):
+The repo describes the deployment; your **site** fills in what is yours: files outside git, in
+`~/.config/forever/eks/` (or wherever `SITE_DIR` points). A fork of this repo needs no changes of its own: everything
+specific to your server is here.
 
 | File | Holds | Template |
 |---|---|---|
-| `site.env` | The registry, database host, realm address, Elastic IP allocations, data bucket, website URL, AWS profile and region | `site.env.example` |
-| `secrets.env` | `MYSQL_ROOT_PASSWORD`, `DB_PASSWORD`, `SOAP_PASSWORD`, `RDS_ADMIN_PASSWORD` | (the four keys) |
-| `backend.hcl` | Terraform's S3 state backend | `backend.hcl.example` |
-| `terraform.tfvars` | Terraform's variables | `terraform/terraform.tfvars.example` |
+| `site.env` | The registry, database host, realm address, Elastic IP allocations, data bucket, website URL, AWS profile and region | `site.env.example` (AWS), `local/site.env.example` (this machine only) |
+| `secrets.env` | `MYSQL_ROOT_PASSWORD`, `DB_PASSWORD`, `SOAP_PASSWORD`, `RDS_ADMIN_PASSWORD`, `WEB_ORIGIN_SECRET` | `secrets.env.example` |
+| `certs/` | The login server's certificate and your own root CA, which every launcher for your server is built with | `make certs` writes it ("Certificates") |
+| `backend.hcl` | Terraform's S3 state backend (AWS only) | `backend.hcl.example` |
+| `terraform.tfvars` | Terraform's variables (AWS only) | `terraform/terraform.tfvars.example` |
+
+### Run it on this machine
+
+With no AWS account at all, the whole server runs on a local kind cluster (`kind-compose`, which runs kind-aws's
+stand-ins for RDS, S3 and the load balancers; see "kind-compose"). What you need: docker (colima on a Mac), Go,
+`kubectl`, `jq`, `yq`, `brew install blairham/tap/kind-compose`, and the game data extracted from your own client
+("Game data").
+
+```sh
+mkdir -p ~/.config/forever/eks
+cp local/site.env.example ~/.config/forever/eks/site.env       # nothing to fill in
+cp secrets.env.example ~/.config/forever/eks/secrets.env       # fill in each password (openssl rand -hex 24)
+make local-up GAME_DATA=<your extracted data folder>           # makes your certificates the first time
+```
+
+The website is then on <http://127.0.0.1:8088>: sign up there. Players need a launcher built for your server: in a fork
+of ForeverLauncher, set `FOREVER_CA_CERT` to your `certs/ca/forever_root_ca.crt`, `FOREVER_SERVER_ADDRESS` to
+`127.0.0.1` and `FOREVER_WEBSITE` to `http://127.0.0.1:8088` (ForeverLauncher's README, "Publish the launcher for your
+server"). The game data, certificates and databases stay between runs: `make local-down` stops the server,
+`make local-delete` removes everything.
+
+### Certificates
+
+The launcher logs in over TLS to the login server (bnetserver), and checks its certificate against a root CA it is
+built with. `make certs` (`forever certs`) makes yours in your site's `certs/`: the root CA, restricted to
+`*.actual.battle.net`, and the login server's certificate, signed by it, for 395 days (Apple refuses more than 398).
+`make local-up` runs it when your site has none. Keep `certs/` out of git like `secrets.env`: the keys in it are what
+let a server pass for yours.
+
+On AWS, `make certs-secret` puts them in the login's namespace (`forever-certs`). To renew the server certificate before
+it ends, `make certs RENEW=1`, `make certs-secret`, then `kubectl rollout restart deploy/bnetserver` in the login's
+namespace. The CA is kept, so the launchers players have keep working; a new CA would mean a new launcher for all of
+them.
+
+### Game data
+
+The world servers need the maps and client data extracted from your own client: the folder holding `dbc/`, `maps/`,
+`vmaps/` and `mmaps/`, made with the server's extractor (ForeverCore's `docker/README.md`: `docker compose run --rm extractor`). It is never in git or in an image.
+
+- **This machine:** `make local-up GAME_DATA=<folder>` puts it in the local S3 stand-in, from which each realm group's
+  `game-data-sync` copies it, as on AWS. Once given, the next `local-up` needs it again only if the cluster was deleted.
+- **AWS:** `make data-upload GAME_DATA=<folder>` puts it in your bucket (`SITE_DATA_BUCKET`, `data/`); then
+  `make realm-jobs REALM=<group>` copies it onto each realm group's volume. A local cluster of a site with an AWS
+  profile reads it from the bucket instead.
 
 The repo carries tokens (`SITE_REGISTRY`, `SITE_DB_HOST`, …) where your values go; every `make` target that renders
 k8s, compose or kind-compose replaces them from `site.env` and stops with "site.env is missing: …" if one is not
@@ -82,7 +128,7 @@ your account, registry and addresses, and keep `secrets.env` out of it:
 gh repo create <you>/<Name>Site --private
 git clone git@github.com:<you>/<Name>Site.git && cd <Name>Site
 cp ~/.config/forever/eks/{site.env,terraform.tfvars,backend.hcl} .
-printf 'secrets.env\n*.secret.env\n*.tfstate*\n' > .gitignore
+printf 'secrets.env\n*.secret.env\n*.tfstate*\ncerts/\n' > .gitignore
 git add -A && git commit -m "site settings" && git push
 ```
 
@@ -94,8 +140,10 @@ aside, so nothing falls back to them (a stale `terraform.tfvars` there plans to 
 ```make
 SITE_DIR := $(HOME)/<path>/<Name>Site
 SECRETS  := $(HOME)/.config/forever/eks/secrets.env
-``` A password committed by mistake is a password to change; deleting the file does
-not take it out of the history.
+```
+
+A password committed by mistake is a password to change; deleting the file does not take it out of the history. The
+same goes for a key in `certs/`: a new CA means a new launcher for every player, so keep it out from the start.
 
 ## Deploying with Argo CD and Kargo
 
@@ -234,7 +282,8 @@ always puts this repo's state back, so settings edited live (the website's admin
 
 Secrets stay in `secrets.env` in your site folder (`MYSQL_ROOT_PASSWORD`, `DB_PASSWORD`, `SOAP_PASSWORD`,
 `RDS_ADMIN_PASSWORD`, `WEB_ORIGIN_SECRET`); the Makefile reads it for terraform and compose. In the cluster they are the
-`forever-secrets`, `forever-web-secrets`, `rds-admin` and `forever-certs` Secrets, created by hand, except
+`forever-secrets`, `forever-web-secrets`, `rds-admin` and `forever-certs` Secrets, created by hand (`forever-certs`
+with `make certs-secret`, "Certificates"), except
 `forever-web-secrets`' `CLIENT_IP_SECRET`: `make web-origin-secret` copies `WEB_ORIGIN_SECRET` (`openssl rand -hex 32`)
 there, and `make tf-apply` gives CloudFront the same value, so the website counts sign-ups per visitor (ForeverLauncher
 #54). The website does not start without it.
@@ -609,9 +658,10 @@ with the released one logged in to live as an administrator, which also lists th
 tell, blairham/kind-aws#11).
 
 `LOCAL_SERVER_TAG=<tag>` and `LOCAL_WEB_TAG=<tag>` run another server or website image, from the registry or from
-docker (a branch's build), and `LOCAL_MODEL=0` leaves out the bots' model. `local-up` only reads from AWS: the game data
-from the bucket, the images from ECR when the registry is ECR, and `forever-certs` from the remote cluster
-(`REMOTE_CONTEXT`, `forever`). Every step re-runs safely.
+docker (a branch's build), and `LOCAL_MODEL=0` leaves out the bots' model. `local-up` needs no AWS: the game data comes
+from `GAME_DATA` ("Game data"), and the certificates from your site's `certs/` ("Certificates"). A site with an AWS
+profile reads the game data from its bucket instead, the images from ECR when its registry is ECR, and, when its site
+has no `certs/`, `forever-certs` from the remote cluster (`REMOTE_CONTEXT`, `forever`). Every step re-runs safely.
 
 kind-aws is a kind-compose plugin: the root `kind-compose.yml` requires it, `kind-compose.lock` pins its version, and the
 Makefile runs it as `kind-compose plugin exec kind-aws --`, which fetches it and checks its signature the first time.
