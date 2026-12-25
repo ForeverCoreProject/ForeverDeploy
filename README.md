@@ -78,7 +78,7 @@ make local-up GAME_DATA=<your extracted data folder>           # makes your cert
 The website is then on <http://127.0.0.1:8088>: sign up there. Players need a launcher built for your server: in a fork
 of ForeverLauncher, set `FOREVER_CA_CERT` to your `certs/ca/forever_root_ca.crt`, `FOREVER_SERVER_ADDRESS` to
 `127.0.0.1` and `FOREVER_WEBSITE` to `http://127.0.0.1:8088` (ForeverLauncher's README, "Publish the launcher for your
-server"). The game data, certificates and databases stay between runs: `make local-down` stops the server,
+server"). To have the local website offer it, set `SITE_LAUNCHER_REPO` and `SITE_LAUNCHER_TAG` in your `site.env`. The game data, certificates and databases stay between runs: `make local-down` stops the server,
 `make local-delete` removes everything.
 
 ### Run it on AWS
