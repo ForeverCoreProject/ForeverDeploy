@@ -535,40 +535,62 @@ func promotionSteps(stage string, uses map[string][]string, repoURL, registry st
 	), nil
 }
 
-// Kargo is the Kargo project, its warehouse and its stages.
+// Release tags: PTR runs ForeverCore's release candidates and live its final versions, which promote.yml there tags on
+// the images PTR ran.
+const (
+	finalTags = `^v\d+\.\d+\.\d+$`
+	rcTags    = `^v\d+\.\d+\.\d+-rc\.\d+$`
+	// warehouseRC is PTR's warehouse; live's is "server", which made every freight before PTR ran rcs.
+	warehouseLive = "server"
+	warehouseRC   = "server-rc"
+)
+
+// Kargo is the Kargo project, its warehouses and its stages: live takes final versions from warehouse "server" and,
+// when the site has a PTR, PTR takes release candidates from "server-rc".
 func Kargo(stages Stages, repoURL, registry string) ([]any, error) {
 	image := func(name string) string { return registry + "/" + name }
-	subscriptions := make([]any, 0, len(ServerImages))
-	criteria := make([]string, 0, len(ServerImages))
-	for _, name := range ServerImages {
-		// -0: ForeverCore's versions are release candidates, which a constraint without a prerelease skips
-		subscriptions = append(subscriptions, value.NewMap("image", value.NewMap("repoURL", image(name),
-			"imageSelectionStrategy", "SemVer", "constraint", ">=0.1.0-0", "discoveryLimit", int64(10))))
-		criteria = append(criteria, "imageFrom('"+image(name)+"').Tag")
+	warehouse := func(name, constraint, tags string) any {
+		subscriptions := make([]any, 0, len(ServerImages))
+		criteria := make([]string, 0, len(ServerImages))
+		for _, img := range ServerImages {
+			subscriptions = append(subscriptions, value.NewMap("image", value.NewMap("repoURL", image(img),
+				"imageSelectionStrategy", "SemVer", "constraint", constraint, "allowTagsRegexes", []any{tags},
+				"discoveryLimit", int64(10))))
+			criteria = append(criteria, "imageFrom('"+image(img)+"').Tag")
+		}
+		return value.NewMap("apiVersion", "kargo.akuity.io/v1alpha1", "kind", "Warehouse",
+			"metadata", value.NewMap("name", name, "namespace", Project),
+			"spec", value.NewMap("subscriptions", subscriptions,
+				"freightCreationCriteria", value.NewMap("expression", strings.Join(criteria, " == "))))
 	}
 	out := []any{
 		value.NewMap("apiVersion", "kargo.akuity.io/v1alpha1", "kind", "Project", "metadata", value.NewMap("name", Project)),
-		value.NewMap("apiVersion", "kargo.akuity.io/v1alpha1", "kind", "Warehouse",
-			"metadata", value.NewMap("name", "server", "namespace", Project),
-			"spec", value.NewMap("subscriptions", subscriptions,
-				"freightCreationCriteria", value.NewMap("expression", strings.Join(criteria, " == ")))),
+		// a constraint without a prerelease skips release candidates
+		warehouse(warehouseLive, ">=0.1.0", finalTags),
 	}
 	_, hasPTR := stages[stagePTR]
 	if hasPTR {
-		out = append(out, value.NewMap("apiVersion", "kargo.akuity.io/v1alpha1", "kind", "ProjectConfig",
-			"metadata", value.NewMap("name", Project, "namespace", Project),
-			"spec", value.NewMap("promotionPolicies", []any{value.NewMap(
-				"stageSelector", value.NewMap("name", stagePTR), "autoPromotionEnabled", true,
-			)})))
+		// -0: a constraint with a prerelease takes release candidates
+		out = append(
+			out,
+			warehouse(warehouseRC, ">=0.1.0-0", rcTags),
+			value.NewMap("apiVersion", "kargo.akuity.io/v1alpha1", "kind", "ProjectConfig",
+				"metadata", value.NewMap("name", Project, "namespace", Project),
+				"spec", value.NewMap("promotionPolicies", []any{value.NewMap(
+					"stageSelector", value.NewMap("name", stagePTR), "autoPromotionEnabled", true,
+				)})),
+		)
 	}
 	for _, stage := range []string{stagePTR, stageLive} {
 		uses, ok := stages[stage]
 		if !ok {
 			continue
 		}
+		// direct for both: live's final version is freight of its own, tagged on the images PTR ran as an rc
 		sources := value.NewMap("direct", true)
-		if stage == stageLive && hasPTR {
-			sources = value.NewMap("stages", []any{stagePTR})
+		origin := warehouseLive
+		if stage == stagePTR {
+			origin = warehouseRC
 		}
 		steps, err := promotionSteps(stage, uses, repoURL, registry)
 		if err != nil {
@@ -578,7 +600,7 @@ func Kargo(stages Stages, repoURL, registry string) ([]any, error) {
 			"metadata", value.NewMap("name", stage, "namespace", Project),
 			"spec", value.NewMap(
 				"requestedFreight",
-				[]any{value.NewMap("origin", value.NewMap("kind", "Warehouse", "name", "server"), "sources", sources)},
+				[]any{value.NewMap("origin", value.NewMap("kind", "Warehouse", "name", origin), "sources", sources)},
 				"promotionTemplate",
 				value.NewMap("spec", value.NewMap("steps", steps)),
 			)))

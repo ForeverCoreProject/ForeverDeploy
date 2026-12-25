@@ -5,6 +5,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -319,7 +320,7 @@ func kinds(objects []any) map[string]*value.Map {
 	for _, o := range objects {
 		m := value.AsMap(o)
 		key := m.String("kind")
-		if key == "Stage" {
+		if key == "Stage" || key == "Warehouse" {
 			key += "/" + m.Map("metadata").String("name")
 		}
 		out[key] = m
@@ -327,7 +328,7 @@ func kinds(objects []any) map[string]*value.Map {
 	return out
 }
 
-func TestFreightNeedsBothImagesAtOneVersionAndLiveTakesItFromPTR(t *testing.T) {
+func TestFreightNeedsBothImagesAtOneVersionPTRTakesRCsAndLiveFinalVersions(t *testing.T) {
 	made, err := Kargo(Stages{
 		"ptr":  {"a-ptr-n": {"SITE_REGISTRY/forever-trinitycore"}},
 		"live": {"login": {"SITE_REGISTRY/forever-trinitycore"}},
@@ -336,31 +337,41 @@ func TestFreightNeedsBothImagesAtOneVersionAndLiveTakesItFromPTR(t *testing.T) {
 		t.Fatal(err)
 	}
 	k := kinds(made)
-	spec := k["Warehouse"].Map("spec")
-	same(t, "expression", spec.Map("freightCreationCriteria").String("expression"),
-		"imageFrom('registry.example/forever-trinitycore').Tag == imageFrom('registry.example/forever-bot-bridge').Tag")
-	for _, s := range spec.List("subscriptions") {
-		if !strings.HasSuffix(value.AsMap(s).Map("image").String("constraint"), "-0") {
-			t.Errorf("a constraint without -0 skips release candidates: %s", value.JSON(s))
+	for _, w := range []string{"Warehouse/server", "Warehouse/server-rc"} {
+		same(t, w+" expression", k[w].Map("spec").Map("freightCreationCriteria").String("expression"),
+			"imageFrom('registry.example/forever-trinitycore').Tag == imageFrom('registry.example/forever-bot-bridge').Tag")
+	}
+	tags := func(w string) (string, []any) {
+		sub := value.AsMap(k[w].Map("spec").List("subscriptions")[0]).Map("image")
+		return sub.String("constraint"), sub.List("allowTagsRegexes")
+	}
+	c, re := tags("Warehouse/server")
+	same(t, "live's constraint", c, ">=0.1.0")
+	same(t, "live's tags", re, []any{finalTags})
+	c, re = tags("Warehouse/server-rc")
+	same(t, "ptr's constraint", c, ">=0.1.0-0")
+	same(t, "ptr's tags", re, []any{rcTags})
+	for tag, want := range map[string][2]bool{
+		"v0.1.46": {true, false}, "v0.1.46-rc.1": {false, true}, "v0.1.46-rc.12": {false, true},
+		"main-abc1234": {false, false}, "pr-3-abc1234": {false, false}, "v0.1.46-rc": {false, false},
+	} {
+		got := [2]bool{regexp.MustCompile(finalTags).MatchString(tag), regexp.MustCompile(rcTags).MatchString(tag)}
+		if got != want {
+			t.Errorf("%s: final, rc = %v, want %v", tag, got, want)
 		}
 	}
-	same(
-		t,
-		"live's sources",
-		value.AsMap(k["Stage/live"].Map("spec").List("requestedFreight")[0]).Map("sources"),
-		value.NewMap("stages", []any{"ptr"}),
-	)
-	same(
-		t,
-		"ptr's sources",
-		value.AsMap(k["Stage/ptr"].Map("spec").List("requestedFreight")[0]).Map("sources"),
-		value.NewMap("direct", true),
-	)
+	requested := func(stage string) *value.Map {
+		return value.AsMap(k["Stage/"+stage].Map("spec").List("requestedFreight")[0])
+	}
+	same(t, "live's origin", requested("live").Map("origin").String("name"), "server")
+	same(t, "live's sources", requested("live").Map("sources"), value.NewMap("direct", true))
+	same(t, "ptr's origin", requested("ptr").Map("origin").String("name"), "server-rc")
+	same(t, "ptr's sources", requested("ptr").Map("sources"), value.NewMap("direct", true))
 	same(t, "policies", k["ProjectConfig"].Map("spec").List("promotionPolicies"),
 		[]any{value.NewMap("stageSelector", value.NewMap("name", "ptr"), "autoPromotionEnabled", true)})
 }
 
-func TestWithoutAPTRLiveTakesFreightDirectlyAndNothingIsAutomatic(t *testing.T) {
+func TestWithoutAPTRThereIsNoRCWarehouseAndNothingIsAutomatic(t *testing.T) {
 	made, err := Kargo(Stages{"live": {"login": {"SITE_REGISTRY/forever-trinitycore"}}}, "u", "r")
 	if err != nil {
 		t.Fatal(err)
@@ -368,6 +379,9 @@ func TestWithoutAPTRLiveTakesFreightDirectlyAndNothingIsAutomatic(t *testing.T) 
 	k := kinds(made)
 	if _, ok := k["ProjectConfig"]; ok {
 		t.Error("a ProjectConfig without a ptr stage")
+	}
+	if _, ok := k["Warehouse/server-rc"]; ok {
+		t.Error("an rc warehouse without a ptr stage")
 	}
 	same(
 		t,
