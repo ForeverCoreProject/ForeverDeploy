@@ -99,7 +99,7 @@ func SiteValues(siteDir, root string) (map[string]string, error) {
 	for k, v := range site {
 		out[k] = v
 	}
-	return out, nil
+	return out, repo.FillDerived(root, out)
 }
 
 // Render is the objects a kustomization gives, as `make` renders it.

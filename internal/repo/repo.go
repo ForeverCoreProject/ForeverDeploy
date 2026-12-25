@@ -3,6 +3,7 @@ package repo
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -161,11 +162,11 @@ func SiteValues(root, siteDir string) (map[string]string, error) {
 		return nil, err
 	}
 	if siteDir == "" {
-		return out, nil
+		return out, FillDerived(root, out)
 	}
 	mine := filepath.Join(siteDir, "site.env")
 	if _, statErr := os.Stat(mine); statErr != nil {
-		return out, nil //nolint:nilerr // a site folder without its site.env yet: the defaults
+		return out, FillDerived(root, out) // a site folder without its site.env yet: the defaults
 	}
 	site, err := ReadEnv(mine)
 	if err != nil {
@@ -174,7 +175,32 @@ func SiteValues(root, siteDir string) (map[string]string, error) {
 	for k, v := range site {
 		out[k] = v
 	}
-	return out, nil
+	return out, FillDerived(root, out)
+}
+
+// FillDerived fills in the site values that default to something other than a fixed name: SITE_LAUNCHER_TAG, the
+// launcher release the website offers, is versions.env's LAUNCHER_TAG unless the site names one. A site whose
+// SITE_LAUNCHER_REPO is not the default's must name its own: LAUNCHER_TAG is ForeverCoreProject's release.
+func FillDerived(root string, site map[string]string) error {
+	if site["SITE_LAUNCHER_TAG"] != "" {
+		return nil
+	}
+	defaults, err := ReadEnv(filepath.Join(root, "site.defaults.env"))
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	if mine := site["SITE_LAUNCHER_REPO"]; mine != "" && mine != defaults["SITE_LAUNCHER_REPO"] {
+		return fmt.Errorf("site.env sets SITE_LAUNCHER_REPO=%s but no SITE_LAUNCHER_TAG: name its release", mine)
+	}
+	// a missing file is no default, not an error: a checkout with no versions.env leaves the token, which a render refuses
+	versions, err := ReadEnv(filepath.Join(root, "versions.env"))
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	if versions["LAUNCHER_TAG"] != "" {
+		site["SITE_LAUNCHER_TAG"] = versions["LAUNCHER_TAG"]
+	}
+	return nil
 }
 
 // SiteDir is the site a command works for: the one it was given, else SITE_DIR from the environment (the Makefile's),
