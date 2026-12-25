@@ -10,7 +10,7 @@ which keeps the accounts and characters outside the cluster with point-in-time r
 | File | What it creates |
 |---|---|
 | `main.tf` | VPC (2 AZs, public + private subnets, one NAT gateway); EKS (managed node group, AL2023 arm64); add-ons VPC CNI, kube-proxy, CoreDNS, EKS Pod Identity agent, EBS CSI driver (Pod Identity role); the AWS Load Balancer Controller (Helm, Pod Identity role); StorageClass `gp3` (default) |
-| `ecr.tf` | ECR repositories `forever-trinitycore`, `forever-bot-bridge`, `forever-web`: scan on push, keep the last 15 tagged images, untagged ones 7 days |
+| `ecr.tf` | ECR repositories `forever-worldserver`, `forever-bnetserver`, `forever-bot-bridge`, `forever-web` (and `forever-trinitycore`, the world server's old name, until no site runs it): scan on push, keep the last 15 tagged images, untagged ones 7 days |
 | `data.tf` | Private S3 bucket for the game data (public access blocked, SSE-S3, TLS only) and the read-only role that only each realm group's `game-data-sync` service account gets (Pod Identity) |
 | `dns.tf` | Two Elastic IPs for the game NLB; with `domain` + `hosted_zone_id`: `game.<domain>` → the EIPs, an ACM certificate for `<domain>` and `www.<domain>`, and (with `website_alb_ready`) `<domain>`/`www` → the website's ALB |
 | `github.tf` | The GitHub Actions OIDC provider and a role that can only push to the three ECR repositories, from a branch of the repositories in `github_repositories`. The site lists them (its `terraform.tfvars`, with each one's `github_oidc_subjects` prefix); with none listed, neither is created |

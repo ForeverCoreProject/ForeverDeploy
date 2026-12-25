@@ -29,6 +29,9 @@ type Flavor struct {
 	LoginServer string
 	// Image is its server image's ECR repository (SERVER_IMAGE in versions.env).
 	Image string
+	// LoginImage is its login server's image (LOGIN_IMAGE in versions.env; Image when it has none: an upstream
+	// flavor's one image runs both).
+	LoginImage string
 	// DataPrefix is the data bucket's prefix its game data is uploaded under.
 	DataPrefix string
 	// LoginTag is its login server's image tag (BNETSERVER_TAG or AUTHSERVER_TAG in versions.env); "" when not built.
@@ -43,7 +46,8 @@ type Flavor struct {
 
 // centralDefault is flavor forever where its deploy.env is not there: flavors/forever/deploy.env's own values.
 var centralDefault = Flavor{
-	Name: Central, Upstream: "ForeverCoreProject/ForeverCore@main", LoginServer: Bnetserver, Image: "forever-trinitycore",
+	Name: Central, Upstream: "ForeverCoreProject/ForeverCore@main", LoginServer: Bnetserver, Image: "forever-worldserver",
+	LoginImage: "forever-bnetserver",
 	DataPrefix: "data", LoginPorts: [][2]string{{"bnet", "1119"}, {"login", "8081"}}, CentralLogin: true, Bots: true,
 }
 
@@ -133,6 +137,13 @@ func ReadFlavor(root, name string) (Flavor, error) {
 	f.LoginTag = v[tagKey(f.LoginServer)]
 	if !flavorName.MatchString(f.Image) {
 		return bad("SERVER_IMAGE=%s in versions.env is not an ECR repository name", f.Image)
+	}
+	f.LoginImage = v["LOGIN_IMAGE"]
+	if f.LoginImage == "" {
+		f.LoginImage = f.Image
+	}
+	if !flavorName.MatchString(f.LoginImage) {
+		return bad("LOGIN_IMAGE=%s in versions.env is not an ECR repository name", f.LoginImage)
 	}
 	return f, nil
 }
@@ -263,7 +274,7 @@ spec:
     spec:
       containers:
         - name: ` + server + `
-          image: SITE_REGISTRY/` + f.Image + `:from-versions-env
+          image: SITE_REGISTRY/` + f.LoginImage + `:from-versions-env
           imagePullPolicy: IfNotPresent
           args: ["` + server + `"]
           envFrom: [{ configMapRef: { name: forever-env-` + first.Ruleset + ` } }]

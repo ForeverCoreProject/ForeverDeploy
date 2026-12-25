@@ -128,7 +128,7 @@ func (p project) login(comment string) string {
 	first := g.Realms[0]
 	var b strings.Builder
 	b.WriteString("services:\n  login:\n    extends: { file: templates.yml, service: login }\n")
-	b.WriteString("    image: ${SITE_REGISTRY}/${SERVER_IMAGE}:${BNETSERVER_TAG}\n")
+	b.WriteString("    image: ${SITE_REGISTRY}/${LOGIN_IMAGE:-${SERVER_IMAGE}}:${BNETSERVER_TAG}\n")
 	b.WriteString(comment)
 	fmt.Fprintf(&b, "    env_file: [../build/env/flavors_forever_flavor.env, %s]\n", envFile(g, first))
 	b.WriteString("    environment:\n      PUBLIC_ADDRESS: ${SITE_PUBLIC_ADDRESS:?set SITE_PUBLIC_ADDRESS in site.env}\n")

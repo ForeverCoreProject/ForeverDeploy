@@ -33,11 +33,17 @@ var (
 	// a pointer the namespace field moves, when an app takes its namespace from it
 	namespacePointer = regexp.MustCompile(`^(?:/metadata/namespace|/subjects/\d+/namespace)$`)
 	githubURL        = regexp.MustCompile(`github\.com[:/]([^/]+/[^/]+?)(?:\.git)?$`)
-	serverTag        = regexp.MustCompile(`(/(?:forever-trinitycore|forever-bot-bridge)):[^\s"]+`)
+	serverTag        = regexp.MustCompile(`(/` + WorldServerImage + `):[^\s"]+`)
 )
 
-// ServerImages are built together, always at one tag.
-var ServerImages = []string{"forever-trinitycore", "forever-bot-bridge"}
+// WorldServerImage is the one image Kargo moves: the world server, at ForeverCore's release tags. The login server
+// (forever-bnetserver, BNETSERVER_TAG) and the bot bridge (forever-bot-bridge, a realm's BOT_BRIDGE_TAG) have versions
+// of their own, which their versions.env pin and `make gitops` writes.
+const WorldServerImage = "forever-worldserver"
+
+// oldWorldServerImage is the world server's image before it was renamed, with the same tags: an overlay Kargo wrote
+// then names it, and its version carries over to WorldServerImage.
+const oldWorldServerImage = "forever-trinitycore"
 
 const (
 	// Project is the Kargo project, its namespace and the Argo CD project (not "forever": the old layout's namespace).
@@ -174,14 +180,7 @@ func splitImage(image string) (name, tag string) {
 	return image[:i], image[i+1:]
 }
 
-func isServer(name string) bool {
-	for _, s := range ServerImages {
-		if strings.HasSuffix(name, s) {
-			return true
-		}
-	}
-	return false
-}
+func isServer(name string) bool { return strings.HasSuffix(name, "/"+WorldServerImage) }
 
 // App is one Argo CD application: its name, its base (the kustomization its overlay builds on, relative to the site
 // repo's gitops/), and whether it is a realm's world server.
@@ -313,7 +312,7 @@ func objectOps(
 	return ops, nil
 }
 
-// Overlay is the kustomization for one app; kept: image -> tag, the server versions Kargo put there.
+// Overlay is the kustomization for one app; kept: image -> tag, the world server versions Kargo put there.
 func Overlay(objects []*value.Map, base string, site map[string]string, kept map[string]any) (*value.Map, error) {
 	images := map[string]*value.Map{}
 	var patches []any
@@ -430,14 +429,12 @@ func SettingsFiles(siteDir, app string, objects []*value.Map) ([]Setting, []any)
 	return found, paths
 }
 
-// StageOf is the Kargo stage that moves an app's server version; "" when it has none (its version comes with the
-// commit).
+// StageOf is the Kargo stage that moves an app's world server version; "" when it has none (its versions come with
+// the commit: the login's bnetserver is BNETSERVER_TAG, shared by live and PTR).
 func StageOf(app string) string {
 	switch app {
-	case "web", "bots", "admin":
+	case "web", "bots", "admin", "login":
 		return ""
-	case "login":
-		return "live"
 	}
 	group := app
 	if i := strings.LastIndex(app, "-"); i >= 0 {
@@ -498,10 +495,10 @@ const (
 	stageLive = "live"
 )
 
-// Stages are the apps each Kargo stage moves: stage -> app -> the server image names in its overlay.
+// Stages are the apps each Kargo stage moves: stage -> app -> the world server image names in its overlay.
 type Stages map[string]map[string][]string
 
-// promotionSteps are a stage's promotion: set each app's server images, commit, push, and have Argo CD sync them.
+// promotionSteps are a stage's promotion: set each app's world server image, commit, push, and have Argo CD sync them.
 func promotionSteps(stage string, uses map[string][]string, repoURL, registry string) ([]any, error) {
 	reg := map[string]string{"SITE_REGISTRY": registry}
 	out := []any{value.NewMap("uses", "git-clone", "config", value.NewMap("repoURL", repoURL,
@@ -523,7 +520,7 @@ func promotionSteps(stage string, uses map[string][]string, repoURL, registry st
 		out = append(out, value.NewMap("uses", "kustomize-set-image",
 			"config", value.NewMap("path", "./site/gitops/apps/"+app, "images", images)))
 	}
-	tag := "${{ imageFrom('" + registry + "/" + ServerImages[0] + "').Tag }}"
+	tag := "${{ imageFrom('" + registry + "/" + WorldServerImage + "').Tag }}"
 	argo := make([]any, 0, len(apps))
 	for _, app := range apps {
 		argo = append(argo, value.NewMap("name", app))
@@ -549,22 +546,15 @@ const (
 )
 
 // Kargo is the Kargo project, its warehouses and its stages: live takes final versions from warehouse "server" and,
-// when the site has a PTR, PTR takes release candidates from "server-rc".
+// when the site has a PTR, PTR takes release candidates from "server-rc". Freight is the world server image alone.
 func Kargo(stages Stages, repoURL, registry string) ([]any, error) {
-	image := func(name string) string { return registry + "/" + name }
 	warehouse := func(name, constraint, tags string) any {
-		subscriptions := make([]any, 0, len(ServerImages))
-		criteria := make([]string, 0, len(ServerImages))
-		for _, img := range ServerImages {
-			subscriptions = append(subscriptions, value.NewMap("image", value.NewMap("repoURL", image(img),
-				"imageSelectionStrategy", "SemVer", "constraint", constraint, "allowTagsRegexes", []any{tags},
-				"discoveryLimit", int64(10))))
-			criteria = append(criteria, "imageFrom('"+image(img)+"').Tag")
-		}
+		subscription := value.NewMap("image", value.NewMap("repoURL", registry+"/"+WorldServerImage,
+			"imageSelectionStrategy", "SemVer", "constraint", constraint, "allowTagsRegexes", []any{tags},
+			"discoveryLimit", int64(10)))
 		return value.NewMap("apiVersion", "kargo.akuity.io/v1alpha1", "kind", "Warehouse",
 			"metadata", value.NewMap("name", name, "namespace", Project),
-			"spec", value.NewMap("subscriptions", subscriptions,
-				"freightCreationCriteria", value.NewMap("expression", strings.Join(criteria, " == "))))
+			"spec", value.NewMap("subscriptions", []any{subscription}))
 	}
 	out := []any{
 		value.NewMap("apiVersion", "kargo.akuity.io/v1alpha1", "kind", "Project", "metadata", value.NewMap("name", Project)),
@@ -631,7 +621,8 @@ func readYAML(path string) (*value.Map, error) {
 	return value.AsMap(doc), nil
 }
 
-// KeptTags are the server versions an overlay already has: image name -> its newTag.
+// KeptTags are the versions an overlay already has: image name -> its newTag. The old world server image's
+// (forever-trinitycore) is the world server's (forever-worldserver): the same tags were copied there.
 func KeptTags(path string) (map[string]any, error) {
 	out := map[string]any{}
 	if _, err := os.Stat(path); err != nil {
@@ -645,6 +636,14 @@ func KeptTags(path string) (map[string]any, error) {
 		image := value.AsMap(i)
 		if tag, ok := image.Get("newTag"); ok {
 			out[image.String("name")] = tag
+		}
+	}
+	for name, tag := range out {
+		if base, found := strings.CutSuffix(name, "/"+oldWorldServerImage); found {
+			if _, renamed := out[base+"/"+WorldServerImage]; !renamed {
+				out[base+"/"+WorldServerImage] = tag
+			}
+			delete(out, name)
 		}
 	}
 	return out, nil
@@ -722,7 +721,7 @@ func BasesOptions(siteDir, tree, realmsDir string, site map[string]string) realm
 	}
 }
 
-// stage is the Kargo stage that moves the app's server images, and puts them in it; "" when it has none.
+// stage is the Kargo stage that moves the app's world server image, and puts it in it; "" when it has none.
 func (w *writing) stage(app string, k *value.Map) string {
 	var servers []string
 	for _, i := range k.List("images") {
@@ -824,8 +823,8 @@ func pushedCommit(root, ref string) (string, error) {
 }
 
 // Write writes the site repo's gitops/: this repo at ref (a submodule), an overlay per app, the Argo CD applications
-// and the Kargo project. Server versions already in the overlays are kept (Kargo moves those); everything else is
-// written again. It says each file it wrote.
+// and the Kargo project. World server versions already in the overlays are kept (Kargo moves those); everything else,
+// the login's and the bot bridges' versions too, is written again from versions.env. It says each file it wrote.
 func Write(root, siteDir, ref string, say func(string)) error {
 	siteDir = ExpandUser(siteDir)
 	commit, err := pushedCommit(root, ref)
@@ -973,15 +972,16 @@ func checkOne(path string, site map[string]string) (int, bool, error) {
 	return len(have), slices.Equal(want, have) && len(want) > 0, nil
 }
 
-// StaleVersions are the realms whose versions.env names other server versions than Kargo put in their overlay, one line
-// each. Argo CD runs the overlay's, but `make realm-diff`, kind-compose and Forever Control read versions.env, so such a
-// realm would go back to it there. Only the server images are compared (forever-trinitycore, forever-bot-bridge).
+// StaleVersions are the realms whose versions.env names another world server version than Kargo put in their overlay,
+// one line each. Argo CD runs the overlay's, but `make realm-diff`, kind-compose and Forever Control read versions.env,
+// so such a realm would go back to it there. Only the world server is compared (forever-worldserver): the bot bridge's
+// version is BOT_BRIDGE_TAG's, which `make gitops` writes.
 func StaleVersions(siteDir, realmsDir string, site map[string]string) ([]string, error) {
 	apps, err := Apps(realmsDir, site)
 	if err != nil {
 		return nil, err
 	}
-	keys := map[string]string{ServerImages[0]: "WORLDSERVER_TAG", ServerImages[1]: "BOT_BRIDGE_TAG"}
+	keys := map[string]string{WorldServerImage: "WORLDSERVER_TAG"}
 	var out []string
 	for _, app := range apps {
 		if !app.Realm {

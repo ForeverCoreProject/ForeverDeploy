@@ -11,13 +11,18 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
+/// The world server's (forever-worldserver), and an upstream flavor's login.
 const CORE: &str = "ForeverCore";
+/// The forever flavor's login server (forever-bnetserver), on its own versions.
+const BNET: &str = "ForeverBnetServer";
+/// The bot bridge (forever-bot-bridge), on its own versions.
+const BRIDGE: &str = "BotBridge";
 const LAUNCHER: &str = "ForeverLauncher";
 
 /// Something with a version of its own.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Part {
-    /// "web", "launcher", "login:<flavor>" or "world:<REALM>"
+    /// "web", "launcher", "login:<flavor>", "world:<REALM>" or "bridge:<REALM>"
     pub id: String,
     pub title: String,
     /// The repository whose releases it runs.
@@ -63,7 +68,10 @@ fn parts(files: &[&str], read: impl Fn(&str) -> String) -> Vec<Part> {
         Part { id, title, source, version, file: file.into(), keys, images }
     };
     let mut found = Vec::new();
-    let server = |flavor: &str| parse_env(&read(&format!("flavors/{flavor}/versions.env"))).remove("SERVER_IMAGE").unwrap_or_default();
+    let image = |flavor: &str, key: &str| parse_env(&read(&format!("flavors/{flavor}/versions.env"))).remove(key).filter(|i| !i.is_empty());
+    let server = |flavor: &str| image(flavor, "SERVER_IMAGE").unwrap_or_default();
+    // a flavor without LOGIN_IMAGE runs its login from its server image
+    let login = |flavor: &str| image(flavor, "LOGIN_IMAGE").unwrap_or_else(|| server(flavor));
     for file in files {
         let Some(realm) = file.strip_prefix("realms/").and_then(|f| f.strip_suffix("/versions.env")) else { continue };
         let env = parse_env(&read(&format!("realms/{realm}/realm.env")));
@@ -72,12 +80,15 @@ fn parts(files: &[&str], read: impl Fn(&str) -> String) -> Vec<Part> {
         }
         let name = env.get("REALM_NAME").cloned().unwrap_or_else(|| realm.into());
         let flavor = env.get("FLAVOR").map_or("forever", String::as_str);
-        let images = vec![server(flavor), "forever-bot-bridge".into()];
-        found.push(part(format!("world:{realm}"), name, CORE, file, &["WORLDSERVER_TAG", "WORLDSERVER_INIT_TAG", "BOT_BRIDGE_TAG"], images));
+        found.push(part(format!("world:{realm}"), name.clone(), CORE, file, &["WORLDSERVER_TAG", "WORLDSERVER_INIT_TAG"], vec![server(flavor)]));
+        // the bot bridge has versions of its own (an upstream flavor's realm has none)
+        found.push(part(format!("bridge:{realm}"), format!("{name} bot bridge"), BRIDGE, file, &["BOT_BRIDGE_TAG"], vec!["forever-bot-bridge".into()]));
     }
     for file in files {
         let Some(flavor) = file.strip_prefix("flavors/").and_then(|f| f.strip_suffix("/versions.env")) else { continue };
-        found.push(part(format!("login:{flavor}"), "Login server".into(), CORE, file, &["BNETSERVER_TAG"], vec![server(flavor)]));
+        // forever's login is ForeverBnetServer's, on its own versions; an upstream flavor's is built with its server
+        let source = if flavor == "forever" { BNET } else { CORE };
+        found.push(part(format!("login:{flavor}"), "Login server".into(), source, file, &["BNETSERVER_TAG"], vec![login(flavor)]));
     }
     found.push(part("web".into(), "Website".into(), LAUNCHER, "versions.env", &["WEB_TAG"], vec!["forever-web".into()]));
     found.push(part("launcher".into(), "Launcher for players".into(), LAUNCHER, "versions.env", &["LAUNCHER_TAG"], Vec::new()));
@@ -178,8 +189,9 @@ pub async fn versions(repo: &Path) -> Result<Versions> {
 }
 
 async fn in_repos(repo: &Path, site: Option<&Path>) -> Result<Versions> {
-    let (parts, core, launcher) = tokio::join!(pinned(repo, site), releases(CORE), releases(LAUNCHER));
-    Ok(Versions { parts: parts?, releases: BTreeMap::from([(CORE, core?), (LAUNCHER, launcher?)]) })
+    let (parts, core, bnet, bridge, launcher) =
+        tokio::join!(pinned(repo, site), releases(CORE), releases(BNET), releases(BRIDGE), releases(LAUNCHER));
+    Ok(Versions { parts: parts?, releases: BTreeMap::from([(CORE, core?), (BNET, bnet?), (BRIDGE, bridge?), (LAUNCHER, launcher?)]) })
 }
 
 /// `text` with each key at `tag`. A key it does not have is an error: the file is not what this knows.
@@ -249,7 +261,8 @@ fn describe(moves: &[&Move]) -> (String, String) {
     } else {
         "\nThis deploys nothing. After the merge: update the checkout, look at each target's changes on Deploy, and apply them."
     };
-    if moves.iter().any(|m| m.part.id.starts_with("world:")) {
+    // the bot bridge is a sidecar in the world server's pod
+    if moves.iter().any(|m| m.part.id.starts_with("world:") || m.part.id.starts_with("bridge:")) {
         body += " Applying a realm restarts its world server, which disconnects everyone on it.";
     }
     (format!("versions: {}", title.join("; ")), body)
@@ -313,9 +326,9 @@ mod tests {
     fn files() -> BTreeMap<&'static str, &'static str> {
         BTreeMap::from([
             ("versions.env", "# WEB_TAG=no\nWEB_TAG=v1.1.0\n\nLAUNCHER_TAG=v1.1.0\nMYSQL_TAG=8.4\n"),
-            ("flavors/forever/versions.env", "SERVER_IMAGE=server\nBNETSERVER_TAG=v0.2.0\n"),
+            ("flavors/forever/versions.env", "SERVER_IMAGE=server\nLOGIN_IMAGE=login\nBNETSERVER_TAG=v0.1.0\n"),
             ("flavors/stub/versions.env", "SERVER_IMAGE=other\nBNETSERVER_TAG=\n"),
-            ("realms/live/pvp/versions.env", "WORLDSERVER_TAG=v0.2.0\nWORLDSERVER_INIT_TAG=v0.2.0\nBOT_BRIDGE_TAG=v0.2.0\n"),
+            ("realms/live/pvp/versions.env", "WORLDSERVER_TAG=v0.2.0\nWORLDSERVER_INIT_TAG=v0.2.0\nBOT_BRIDGE_TAG=v1.0.0\n"),
             ("realms/live/pvp/realm.env", "REALM_NAME=Forever PvP\n"),
             ("realms/classic/versions.env", "WORLDSERVER_TAG=v0.1.0\n"),
             ("realms/classic/realm.env", "ENABLED=0\n"),
@@ -333,6 +346,8 @@ mod tests {
             parts: parts(&names, |f| files.get(f).unwrap_or(&"").to_string()),
             releases: BTreeMap::from([
                 (CORE, vec![release("v0.3.0", "3"), release("v0.2.0", "2"), release("v0.1.0", "1")]),
+                (BNET, vec![release("v0.1.1", "2"), release("v0.1.0", "1")]),
+                (BRIDGE, vec![release("v1.1.0", "2"), release("v1.0.0", "1")]),
                 (LAUNCHER, vec![release("v1.3.0", "3"), release("v1.2.0", "2"), release("v1.1.0", "1")]),
             ]),
         }
@@ -346,9 +361,11 @@ mod tests {
     fn what_has_a_version() {
         let v = all();
         let ids: Vec<&str> = v.parts.iter().map(|p| p.id.as_str()).collect();
-        assert_eq!(ids, ["world:live/pvp", "login:forever", "web", "launcher"], "no stub");
-        assert_eq!(v.parts[0].images, ["server", "forever-bot-bridge"]);
-        assert_eq!((v.parts[0].title.as_str(), v.parts[2].version.as_str()), ("Forever PvP", "v1.1.0"));
+        assert_eq!(ids, ["world:live/pvp", "bridge:live/pvp", "login:forever", "web", "launcher"], "no stub");
+        assert_eq!((v.parts[0].images.as_slice(), v.parts[0].keys), (&["server".to_string()][..], &["WORLDSERVER_TAG", "WORLDSERVER_INIT_TAG"][..]));
+        assert_eq!((v.parts[1].source, v.parts[1].version.as_str(), v.parts[1].images.as_slice()), (BRIDGE, "v1.0.0", &["forever-bot-bridge".to_string()][..]));
+        assert_eq!((v.parts[2].source, v.parts[2].version.as_str(), v.parts[2].images.as_slice()), (BNET, "v0.1.0", &["login".to_string()][..]));
+        assert_eq!((v.parts[0].title.as_str(), v.parts[3].version.as_str()), ("Forever PvP", "v1.1.0"));
     }
 
     #[test]
@@ -358,6 +375,10 @@ mod tests {
         assert!(refused("web", "v1.2.0\nX=1").contains("not a release"));
         assert!(refused("world:../x", "v0.3.0").contains("has no"));
         assert!(refused("web", "v1.1.0").contains("already"));
+        // the login and the bot bridge take their own repositories' releases, not the world server's
+        assert!(refused("login:forever", "v0.3.0").contains("not a release of ForeverBnetServer"));
+        assert!(refused("bridge:live/pvp", "v0.3.0").contains("not a release of BotBridge"));
+        assert!(moves(&all(), &wish("bridge:live/pvp", "v1.1.0")).is_ok());
         assert!(refused("launcher", "v1.3.0").contains("no downloads"));
         assert!(!moves(&all(), &wish("web", "v1.2.0")).unwrap()[0].back);
         assert!(moves(&all(), &wish("world:live/pvp", "v0.1.0")).unwrap()[0].back);
@@ -431,7 +452,7 @@ mod tests {
         let branch = run::output("git", &["branch", "--list", "versions-*", "--format=%(refname:short)"], Some(&site_git)).await.unwrap();
         let branch = branch.trim();
         let text = run::output("git", &["show", &format!("{branch}:realms/live/normal/versions.env")], Some(&site_git)).await.unwrap();
-        assert_eq!(text, "WORLDSERVER_TAG=v0.3.0\nWORLDSERVER_INIT_TAG=v0.3.0\nBOT_BRIDGE_TAG=v0.3.0\n");
+        assert_eq!(text, "WORLDSERVER_TAG=v0.3.0\nWORLDSERVER_INIT_TAG=v0.3.0\nBOT_BRIDGE_TAG=v0.2.0\n", "the bot bridge stays");
         let written = run::output("git", &["show", &format!("{branch}:gitops/bases/written")], Some(&site_git)).await.unwrap();
         assert_eq!(written.trim(), vendored);
         assert!(pushed(dir.path(), "checkout", branch).await.is_empty(), "nothing on this repo for a realm");

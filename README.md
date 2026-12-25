@@ -169,11 +169,14 @@ the realm commands (`forever realm add`, `remove`, `make realm-pull`) change it 
 one realm, and an off example realm group per upstream flavor. `forever realm add` and `remove` never change the example. To start your own list,
 copy it into your site (`cp -R realms <site>/realms`) and change it there (`realms/README.md`).
 
-A realm's server build is its `versions.env` (`WORLDSERVER_TAG`, `WORLDSERVER_INIT_TAG`, `BOT_BRIDGE_TAG`). This repo's
-`versions.env` says where a site starts: `LIVE_SERVER_TAG`, a final release, which the example realm and the forever
-flavor's bnetserver carry (a test keeps them equal), and `PTR_SERVER_TAG`, for a test realm group (a name ending in
-`-ptr`). Your realm files are yours and win; with Argo CD and Kargo, Kargo moves your realms after that, in your site's
-`gitops/apps/`. `make gitops` warns when a realm's `versions.env` differs from what Kargo deployed, since `make realm-diff`,
+A realm's server build is its `versions.env`: `WORLDSERVER_TAG` and `WORLDSERVER_INIT_TAG` (the world server,
+`forever-worldserver`, ForeverCore's release tags) and `BOT_BRIDGE_TAG` (the bot bridge, `forever-bot-bridge`, BotBridge's
+own releases, which need not match the world server's). This repo's `versions.env` says where a site starts:
+`LIVE_SERVER_TAG`, a final release, which the example realm's world server carries (a test keeps them equal), and
+`PTR_SERVER_TAG`, for a test realm group (a name ending in `-ptr`). The login server, shared by live and the PTR, is
+`BNETSERVER_TAG` in `flavors/forever/versions.env` (`forever-bnetserver`, ForeverBnetServer's own releases). Your realm
+files are yours and win; with Argo CD and Kargo, Kargo moves your realms' world servers after that, in your site's
+`gitops/apps/`. `make gitops` warns when a realm's `WORLDSERVER_TAG` differs from what Kargo deployed, since `make realm-diff`,
 kind-compose and Forever Control still read the file: set it to the deployed version.
 
 The kustomizations a realm needs are written from the list, never by hand: into `build/bases/` by `make realms`, which
@@ -212,12 +215,14 @@ Instead of `make …-apply` from your machine, the cluster can deploy itself fro
 
 - **Argo CD** applies what your site repo says. It never syncs on its own: a sync restarts servers, so it happens when a
   promotion asks for one or when you press Sync.
-- **Kargo** finds each new server build in your registry and makes it a **freight**: the world server and the bot bridge
-  at one version. A build is a freight only once both images exist, so a half-pushed build never goes out. A **promotion**
-  commits the freight's versions to your site repo and has Argo CD sync the apps it changed.
+- **Kargo** finds each new world server build (`forever-worldserver`) in your registry and makes it a **freight**. A
+  **promotion** commits the freight's version to your site repo and has Argo CD sync the apps it changed. The login
+  server (`forever-bnetserver`, `BNETSERVER_TAG`) and the bot bridge (`forever-bot-bridge`, a realm's `BOT_BRIDGE_TAG`)
+  have versions of their own: Kargo never moves them; they change with their `versions.env` and `make gitops`.
 - **Stages:** `ptr`, the realm groups whose name ends in `-ptr`, runs ForeverCore's release candidates
-  (`vX.Y.Z-rc.N`, warehouse `server-rc`) and gets every new one by itself. `live`, every other realm group plus the
-  login, runs only final versions (`vX.Y.Z`, warehouse `server`), and only when someone promotes one. A final version
+  (`vX.Y.Z-rc.N`, warehouse `server-rc`) and gets every new one by itself. `live`, every other realm group, runs only
+  final versions (`vX.Y.Z`, warehouse `server`), and only when someone promotes one. The login, which live and the PTR
+  share, is in no stage. A final version
   is the rc PTR ran, tagged again by ForeverCore's **Promote to live** workflow: the same images under a new tag, so
   its freight is new but its build is not. Without a `-ptr` group there is no `server-rc` warehouse.
 - **Forever Control** will be the front end: the freight and the stages, and a promotion to live after checking who is online.
@@ -226,7 +231,8 @@ What changes, and who changes it:
 
 | Change | How it goes out |
 |---|---|
-| A server build | Kargo: automatic to the PTR, a promotion to live |
+| A world server build | Kargo: automatic to the PTR, a promotion to live |
+| A login server or bot bridge release | `BNETSERVER_TAG` in `flavors/forever/versions.env` (merged here) or a realm's `BOT_BRIDGE_TAG` (your site's realm list), then `make gitops` and commit the site repo; then Sync in Argo CD |
 | A realm, its settings, a new realm group | change your site's realm list (`forever realm add`, `remove`, or by hand), then `make gitops` and commit the site repo; then Sync in Argo CD |
 | Anything in this repo (the website or launcher version, a kustomization) | merge it here, then `make gitops` and commit the site repo; then Sync in Argo CD |
 | A value in `site.env` | the same: `make gitops`, commit, Sync |
@@ -240,7 +246,7 @@ What changes, and who changes it:
 - `gitops/apps/<app>/kustomization.yaml`: one per Argo CD application (the login, the website, the bots, each realm group and
   each realm). Each is a base (`gitops/bases/…`, or this repo's kustomization) plus your `site.env` values. A value is a patch that first checks the
   field still holds its `SITE_*` token, so after a change here a patch that no longer fits fails the sync instead of
-  writing to the wrong field. Server versions Kargo has promoted are kept; everything else is written again.
+  writing to the wrong field. World server versions Kargo has promoted are kept; everything else is written again.
 - `gitops/argocd.yaml` and `gitops/kargo.yaml`: the applications and the Kargo project, warehouse and stages.
 
 It then renders every app and compares it with `make render` for the same commit and site (`make gitops-check` does only
@@ -404,18 +410,20 @@ of the game's ruleset cards (Normal, PvP, Roleplay).
 
 ## Releasing a server change
 
-ForeverCore builds and publishes the server images; this repo decides which one a realm runs, on whichever target
-runs it: docker-compose, kind-compose or AWS. A change reaches the game in two steps, each a merged pull request:
+ForeverCore builds and publishes the world server image; ForeverBnetServer the login server's and BotBridge the bot
+bridge's, each on its own versions. This repo decides which one a realm runs, on whichever target runs it:
+docker-compose, kind-compose or AWS. A world server change reaches the game in two steps, each a merged pull request:
 
 1. **Release it in ForeverCore.** Merge the change into ForeverCore's `release` branch with a Conventional Commit title
    (`feat(bots): …`, `fix(barrens): …`; `pr-title.yml` checks it). release-please keeps one release pull request,
    `chore(release): release X.Y.Z`, up to date with the changelog. Versions are plain semver (`0.1.45`, `0.1.46`, …).
-   Merging it tags `vX.Y.Z`, and the release builds and pushes `forever-trinitycore:vX.Y.Z` and
-   `forever-bot-bridge:vX.Y.Z` to `ghcr.io/forevercoreproject` (about 40 minutes, GitHub's arm64 runner). It deploys
-   nothing. Check the images are there before going on: `crane digest $SITE_REGISTRY/forever-trinitycore:vX.Y.Z`.
-2. **Deploy it here.** On a branch, set `WORLDSERVER_TAG`, `WORLDSERVER_INIT_TAG` and `BOT_BRIDGE_TAG` in
-   `realms/<realm>/versions.env` to `vX.Y.Z`, and `BNETSERVER_TAG` in `flavors/<flavor>/versions.env` when the login
-   server should move too. Every target reads these same files (`versions.env`, the flavor's, the realm's), so the
+   Merging it tags `vX.Y.Z`, and the release builds and pushes `forever-worldserver:vX.Y.Z` to
+   `ghcr.io/forevercoreproject` (about 40 minutes, GitHub's arm64 runner). It deploys nothing. Check the image is there
+   before going on: `crane digest $SITE_REGISTRY/forever-worldserver:vX.Y.Z`.
+2. **Deploy it here.** On a branch, set `WORLDSERVER_TAG` and `WORLDSERVER_INIT_TAG` in `realms/<realm>/versions.env`
+   to `vX.Y.Z`. A login server or bot bridge release moves the same way, on its own versions: `BNETSERVER_TAG` in
+   `flavors/forever/versions.env` (a ForeverBnetServer release), `BOT_BRIDGE_TAG` in the realm's `versions.env` (a
+   BotBridge release). Every target reads these same files (`versions.env`, the flavor's, the realm's), so the
    bump is the whole change; then apply it on the target that runs the realm:
 
    | Target | Check | Apply |
@@ -554,6 +562,7 @@ To try a server build before it is released:
 ```sh
 make local-down                                       # if the forever project runs: both use the same ports and databases
 make local-up KC_PROJECT=ltr LOCAL_SERVER_TAG=<tag>   # its normal realm; LTR_RULESETS="normal pvp rp" for the others
+                                                      # (LOCAL_BNETSERVER_TAG=<tag>: a login server build too)
 make kc-ps KC_TARGET=local KC_PROJECT=ltr
 ```
 
@@ -630,8 +639,9 @@ Each flavor directory has the same three files:
 - `flavor.env`: the server's settings, merged with each realm's `realm.env` into its `forever-env`: `CLIENT_BUILD`,
   and for an upstream flavor its own `AUTH_DB`, `WORLD_DB` and `HOTFIXES_DB` (3.3.5 has no hotfixes database). A flavor
   never shares another's auth database: the schemas differ, and each logs in on its own.
-- `versions.env`: its image's ECR repository (`SERVER_IMAGE`) and its login server's tag (`BNETSERVER_TAG`, or
-  `AUTHSERVER_TAG` for 3.3.5).
+- `versions.env`: its image's ECR repository (`SERVER_IMAGE`), its login server's image when that is another
+  (`LOGIN_IMAGE`: forever's `forever-bnetserver`; an upstream flavor's one image runs both), and its login server's tag
+  (`BNETSERVER_TAG`, or `AUTHSERVER_TAG` for 3.3.5).
 
 A realm group runs one flavor (its realms share its game data and, for an upstream flavor, its login server). For an
 upstream flavor's group, `forever realms` writes, beside the usual group and realm kustomizations: the login server
@@ -725,8 +735,9 @@ with the released one logged in to live as an administrator, which also lists th
 127.0.0.1:8081 and also on `LOCAL_LOGIN_PORT` (18081), for a machine where another tool holds 8081 (kind-aws cannot
 tell, blairham/kind-aws#11).
 
-`LOCAL_SERVER_TAG=<tag>` and `LOCAL_WEB_TAG=<tag>` run another server or website image, from the registry or from
-docker (a branch's build), and `LOCAL_MODEL=0` leaves out the bots' model. `local-up` needs no AWS: the game data comes
+`LOCAL_SERVER_TAG=<tag>`, `LOCAL_BNETSERVER_TAG=<tag>` and `LOCAL_WEB_TAG=<tag>` run another world server
+(`forever-worldserver`), login server (`forever-bnetserver`) or website image, from the registry or from docker (a
+branch's build): the login keeps its pinned `BNETSERVER_TAG` unless `LOCAL_BNETSERVER_TAG` names another, and `LOCAL_MODEL=0` leaves out the bots' model. `local-up` needs no AWS: the game data comes
 from `GAME_DATA` ("Game data"), and the certificates from your site's `certs/` ("Certificates"). A site with an AWS
 profile reads the game data from its bucket instead, the images from ECR when its registry is ECR, and, when its site
 has no `certs/`, `forever-certs` from the remote cluster (`REMOTE_CONTEXT`, `forever`). Every step re-runs safely.

@@ -94,13 +94,43 @@ func same(t *testing.T, what string, got, want any) {
 }
 
 func TestAServerImageTakesTheKeptVersionAndTheSiteRegistry(t *testing.T) {
-	out := overlay(t, []*value.Map{deployment("SITE_REGISTRY/forever-trinitycore:v1.0.0-rc.1", "")}, "../../x", site,
-		map[string]any{"SITE_REGISTRY/forever-trinitycore": "v1.0.0-rc.4"})
-	same(t, "images", out.List("images"), []any{value.NewMap("name", "SITE_REGISTRY/forever-trinitycore",
-		"newName", "registry.example/forever-trinitycore", "newTag", "v1.0.0-rc.4")})
+	out := overlay(t, []*value.Map{deployment("SITE_REGISTRY/forever-worldserver:v1.0.0-rc.1", "")}, "../../x", site,
+		map[string]any{"SITE_REGISTRY/forever-worldserver": "v1.0.0-rc.4"})
+	same(t, "images", out.List("images"), []any{value.NewMap("name", "SITE_REGISTRY/forever-worldserver",
+		"newName", "registry.example/forever-worldserver", "newTag", "v1.0.0-rc.4")})
 	if out.Has("patches") {
 		t.Error("an image is not a patch")
 	}
+}
+
+// The bot bridge and the login's bnetserver have versions of their own: their versions.env's (BOT_BRIDGE_TAG,
+// BNETSERVER_TAG), which the base renders, never one Kargo kept.
+func TestTheBotBridgeAndTheBnetserverFollowVersionsEnvNotAKeptVersion(t *testing.T) {
+	for _, image := range []string{"SITE_REGISTRY/forever-bot-bridge", "SITE_REGISTRY/forever-bnetserver"} {
+		out := overlay(t, []*value.Map{deployment(image+":v1.0.0", "")}, "../../x", site,
+			map[string]any{image: "v0.1.45"})
+		same(t, image+" newTag", value.AsMap(out.List("images")[0]).String("newTag"), "v1.0.0")
+	}
+}
+
+// An overlay Kargo wrote before the world server's image was renamed names forever-trinitycore: its version is the
+// world server's (the same tags were copied to forever-worldserver).
+func TestTheOldWorldServerImagesKeptVersionCarriesOver(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "kustomization.yaml")
+	write(t, path, "images:\n"+
+		"  - { name: SITE_REGISTRY/forever-bot-bridge, newName: r/forever-bot-bridge, newTag: v0.1.46-rc.2 }\n"+
+		"  - { name: SITE_REGISTRY/forever-trinitycore, newName: r/forever-trinitycore, newTag: v0.1.46-rc.2 }\n")
+	kept, err := KeptTags(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := map[string]any{
+		"SITE_REGISTRY/forever-bot-bridge": "v0.1.46-rc.2", "SITE_REGISTRY/forever-worldserver": "v0.1.46-rc.2",
+	}; !maps.Equal(kept, want) {
+		t.Errorf("kept %v, want %v", kept, want)
+	}
+	out := overlay(t, []*value.Map{deployment("SITE_REGISTRY/forever-worldserver:v0.1.45", "")}, "../../x", site, kept)
+	same(t, "newTag", value.AsMap(out.List("images")[0]).String("newTag"), "v0.1.46-rc.2")
 }
 
 func TestOtherImagesFollowTheCommitNotAKeptVersion(t *testing.T) {
@@ -112,7 +142,7 @@ func TestOtherImagesFollowTheCommitNotAKeptVersion(t *testing.T) {
 func TestAnInitContainerImageIsAnImageToo(t *testing.T) {
 	out := overlay(
 		t,
-		[]*value.Map{deployment("SITE_REGISTRY/forever-trinitycore:a", "SITE_REGISTRY/forever-trinitycore:a")},
+		[]*value.Map{deployment("SITE_REGISTRY/forever-worldserver:a", "SITE_REGISTRY/forever-worldserver:a")},
 		"../../x",
 		site,
 		nil,
@@ -307,7 +337,7 @@ func TestThisReposDefaultsAreItsOwnNames(t *testing.T) {
 func TestWhichStageMovesWhichApp(t *testing.T) {
 	for app, want := range map[string]string{
 		"wow-forever-ptr-normal": "ptr", "wow-forever-live-pvp": "live",
-		"login": "live", // one login for every group: it moves with live
+		"login": "", // one login for every group, live and PTR: it moves with BNETSERVER_TAG
 		"web":   "", "bots": "",
 		"admin": "", // the website's image: it moves with WEB_TAG
 	} {
@@ -330,18 +360,37 @@ func kinds(objects []any) map[string]*value.Map {
 	return out
 }
 
-func TestFreightNeedsBothImagesAtOneVersionPTRTakesRCsAndLiveFinalVersions(t *testing.T) {
+func TestFreightIsTheWorldServerAlonePTRTakesRCsAndLiveFinalVersions(t *testing.T) {
 	made, err := Kargo(Stages{
-		"ptr":  {"a-ptr-n": {"SITE_REGISTRY/forever-trinitycore"}},
-		"live": {"login": {"SITE_REGISTRY/forever-trinitycore"}},
+		"ptr":  {"a-ptr-n": {"SITE_REGISTRY/forever-worldserver"}},
+		"live": {"a-live-n": {"SITE_REGISTRY/forever-worldserver"}},
 	}, "https://git.example/site.git", "registry.example")
 	if err != nil {
 		t.Fatal(err)
 	}
 	k := kinds(made)
 	for _, w := range []string{"Warehouse/server", "Warehouse/server-rc"} {
-		same(t, w+" expression", k[w].Map("spec").Map("freightCreationCriteria").String("expression"),
-			"imageFrom('registry.example/forever-trinitycore').Tag == imageFrom('registry.example/forever-bot-bridge').Tag")
+		spec := k[w].Map("spec")
+		subs := spec.List("subscriptions")
+		if len(subs) != 1 {
+			t.Fatalf("%s: %d subscriptions, want the world server's alone", w, len(subs))
+		}
+		same(t, w+" image", value.AsMap(subs[0]).Map("image").String("repoURL"), "registry.example/forever-worldserver")
+		if spec.Has("freightCreationCriteria") {
+			t.Errorf("%s: a freight creation criterion with one image", w)
+		}
+	}
+	for _, stage := range []string{"ptr", "live"} {
+		for _, step := range k["Stage/"+stage].Map("spec").Map("promotionTemplate").Map("spec").List("steps") {
+			s := value.AsMap(step)
+			if s.String("uses") != "kustomize-set-image" {
+				continue
+			}
+			same(t, stage+"'s images", s.Map("config").List("images"), []any{value.NewMap(
+				"image", "SITE_REGISTRY/forever-worldserver", "newName", "registry.example/forever-worldserver",
+				"tag", "${{ imageFrom('registry.example/forever-worldserver').Tag }}",
+			)})
+		}
 	}
 	tags := func(w string) (string, []any) {
 		sub := value.AsMap(k[w].Map("spec").List("subscriptions")[0]).Map("image")
@@ -383,7 +432,7 @@ func TestFreightNeedsBothImagesAtOneVersionPTRTakesRCsAndLiveFinalVersions(t *te
 }
 
 func TestWithoutAPTRThereIsNoRCWarehouseAndNothingIsAutomatic(t *testing.T) {
-	made, err := Kargo(Stages{"live": {"login": {"SITE_REGISTRY/forever-trinitycore"}}}, "u", "r")
+	made, err := Kargo(Stages{"live": {"a-live-n": {"SITE_REGISTRY/forever-worldserver"}}}, "u", "r")
 	if err != nil {
 		t.Fatal(err)
 	}

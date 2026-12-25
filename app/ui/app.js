@@ -536,7 +536,7 @@ async function loadVersions() {
     select.dataset.part = p.id;
     select.addEventListener('change', showMoves);
     const behind = list.findIndex((r) => r.tag === p.version);
-    const facts = [p.id.startsWith('world:') ? p.id.slice(6) : null, p.version,
+    const facts = [/^(world|bridge):/.test(p.id) ? p.id.replace(/^\w+:/, '') : null, p.version,
       behind > 0 ? `${behind} release${behind === 1 ? '' : 's'} behind` : behind === 0 ? 'newest' : 'not a release'];
     return el('div', { className: 'item' }, el('div', { className: 'what' }, el('strong', { textContent: p.title }),
       el('span', { textContent: facts.filter(Boolean).join(' · ') })), select);

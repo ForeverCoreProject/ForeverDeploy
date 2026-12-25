@@ -28,7 +28,7 @@ spec:
           hostnames: ["trinity.actual.battle.net"]
       containers:
         - name: bnetserver
-          image: SITE_REGISTRY/forever-trinitycore:from-versions-env
+          image: SITE_REGISTRY/forever-bnetserver:from-versions-env
           imagePullPolicy: IfNotPresent
           args: ["bnetserver"]
           envFrom: [{ configMapRef: { name: forever-env } }]

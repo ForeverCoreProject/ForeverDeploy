@@ -8,6 +8,8 @@ import (
 	"testing"
 
 	"github.com/ForeverCoreProject/ForeverDeploy/internal/realms"
+	"github.com/ForeverCoreProject/ForeverDeploy/internal/repo"
+	"github.com/ForeverCoreProject/ForeverDeploy/internal/value"
 )
 
 func copyTree(t *testing.T, from, to string) {
@@ -111,5 +113,68 @@ func TestAFlavorsGroupAndRealmOverlaysAreWhatMakeRenderGives(t *testing.T) {
 	}
 	if checked != 2 {
 		t.Errorf("%d of the flavor's apps checked, want its group and its realm", checked)
+	}
+}
+
+// The central login is shared by live and the PTR: it is in no Kargo stage, and its overlay takes the forever flavor's
+// BNETSERVER_TAG (a ForeverBnetServer release, forever-bnetserver), never a version Kargo kept.
+func TestTheLoginIsInNoStageAndTakesBnetserverTag(t *testing.T) {
+	if _, err := exec.LookPath("kubectl"); err != nil {
+		t.Skip("no kubectl")
+	}
+	r := root(t)
+	gitopsDir := filepath.Join(t.TempDir(), "gitops")
+	opts := realms.Options{
+		Realms: filepath.Join(r, "realms"), Out: filepath.Join(gitopsDir, Bases), Root: r, LiveGroup: "wow-forever-live",
+	}
+	if _, err := realms.Write(opts); err != nil {
+		t.Fatal(err)
+	}
+	objects, err := Render(filepath.Join(gitopsDir, Bases, "login"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	flavor, err := repo.ReadEnv(filepath.Join(r, "flavors", "forever", "versions.env"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := map[string]string{
+		"SITE_REGISTRY": "registry.example", "SITE_LOGIN_NAMESPACE": "wow-forever-login", "SITE_DB_HOST": "db.example",
+	}
+	for _, o := range objects {
+		var found []pointed
+		stringsIn(o, "", &found)
+		for _, p := range found {
+			for _, tok := range token.FindAllString(p.text, -1) {
+				if _, ok := s[tok]; !ok {
+					s[tok] = "x"
+				}
+			}
+		}
+	}
+	k := overlay(t, objects, "../../"+Bases+"/login", s, map[string]any{
+		"SITE_REGISTRY/forever-bnetserver": "v9.9.9", "SITE_REGISTRY/forever-worldserver": "v9.9.9",
+	})
+	var tag any
+	for _, i := range k.List("images") {
+		image := value.AsMap(i)
+		if image.String("name") == "SITE_REGISTRY/forever-bnetserver" {
+			tag, _ = image.Get("newTag")
+		}
+		if strings.Contains(image.String("name"), "forever-worldserver") {
+			t.Errorf("the login runs the world server's image: %s", toYAML(image))
+		}
+	}
+	if tag != flavor["BNETSERVER_TAG"] {
+		t.Errorf(
+			"the login's forever-bnetserver at %v, want BNETSERVER_TAG %s:\n%s",
+			tag,
+			flavor["BNETSERVER_TAG"],
+			toYAML(k),
+		)
+	}
+	w := &writing{stages: Stages{}}
+	if stage := w.stage("login", k); stage != "" || len(w.stages) != 0 {
+		t.Errorf("the login is in stage %q (%v), want none", stage, w.stages)
 	}
 }

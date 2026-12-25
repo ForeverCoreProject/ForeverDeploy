@@ -49,7 +49,9 @@ README.md has the layout and the everyday commands; this file is the rules for c
 
 | Component | Built by | Pinned here |
 |---|---|---|
-| world server, bnetserver, bot-bridge images | ForeverCoreProject/ForeverCore (release tags, `images.yml`) | the site's `realms/*/*/versions.env`, `flavors/*/versions.env`; where a site starts: `LIVE_SERVER_TAG` / `PTR_SERVER_TAG` in `versions.env` (the example realm and the forever bnetserver equal `LIVE_SERVER_TAG`, `TestServerDefaultsInStep`) |
+| world server image (`forever-worldserver`) | ForeverCoreProject/ForeverCore (release tags, `images.yml`); Kargo moves it | the site's `realms/*/*/versions.env` (`WORLDSERVER_TAG`, `WORLDSERVER_INIT_TAG`); where a site starts: `LIVE_SERVER_TAG` / `PTR_SERVER_TAG` in `versions.env` (the example realm equals `LIVE_SERVER_TAG`, `TestServerDefaultsInStep`) |
+| login server image (`forever-bnetserver`) | ForeverCoreProject/ForeverBnetServer (its own releases, from `v0.1.0`); in no Kargo stage, shared by live and PTR | `BNETSERVER_TAG` (and `LOGIN_IMAGE`) in `flavors/forever/versions.env` (a final release, `TestServerDefaultsInStep`) |
+| bot bridge image (`forever-bot-bridge`) | ForeverCoreProject/BotBridge (its own releases, from `v1.0.0`; the `v0.1.x` tags were ForeverCore's); not Kargo's | each realm's `BOT_BRIDGE_TAG` in the site's `realms/*/*/versions.env` (need not match the world server's) |
 | an upstream flavor's image (`trinitycore-<flavor>`: world server, its bnetserver or authserver) | ForeverCoreProject/ForeverCore (`docker/upstream/`, workflow "Upstream images", TrinityCore at the commit `docker/upstream/flavors/<flavor>.env` pins) | `flavors/<flavor>/versions.env` and its realms' `versions.env` |
 | website image | ForeverCoreProject/ForeverLauncher (`web-image.yml`, `forever-web:vX.Y.Z` on each release) | `WEB_TAG`, and the `k8s/web` remote ref (move together, both `vX.Y.Z`) |
 | desktop launcher | ForeverCoreProject/ForeverLauncher (release-please) | `LAUNCHER_TAG` (a site's `SITE_LAUNCHER_REPO` / `SITE_LAUNCHER_TAG` override it) |
