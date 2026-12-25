@@ -173,7 +173,7 @@ A realm's server build is its `versions.env` (`WORLDSERVER_TAG`, `WORLDSERVER_IN
 `versions.env` says where a site starts: `LIVE_SERVER_TAG`, a final release, which the example realm and the forever
 flavor's bnetserver carry (a test keeps them equal), and `PTR_SERVER_TAG`, for a test realm group (a name ending in
 `-ptr`). Your realm files are yours and win; with Argo CD and Kargo, Kargo moves your realms after that, in your site's
-`gitops/apps/`. `make gitops` warns when a realm's `versions.env` is behind what Kargo deployed, since `make realm-diff`,
+`gitops/apps/`. `make gitops` warns when a realm's `versions.env` differs from what Kargo deployed, since `make realm-diff`,
 kind-compose and Forever Control still read the file: set it to the deployed version.
 
 The kustomizations a realm needs are written from the list, never by hand: into `build/bases/` by `make realms`, which

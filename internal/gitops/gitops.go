@@ -1002,8 +1002,8 @@ func StaleVersions(siteDir, realmsDir string, site map[string]string) ([]string,
 			if key == "" || versions[key] == deployed {
 				continue
 			}
-			out = append(out, fmt.Sprintf("%s: %s=%s, but Kargo deployed %s (Argo CD runs %s; versions.env is behind)",
-				relTo(siteDir, file), key, versions[key], deployed, deployed))
+			out = append(out, fmt.Sprintf("%s: %s=%s, but Kargo deployed %s (Argo CD runs that; set the file to it)",
+				relTo(siteDir, file), key, versions[key], deployed))
 		}
 	}
 	return out, nil
