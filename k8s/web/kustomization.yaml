@@ -11,7 +11,7 @@ labels:
     includeTemplates: true
 resources:
   # the website's manifests, pinned: move this ref together with WEB_TAG in versions.env
-  - https://github.com/ForeverCoreProject/ForeverLauncher//k8s?ref=v2.1.0
+  - https://github.com/ForeverCoreProject/ForeverLauncher//k8s?ref=v2.5.0
 images:
   - name: forever-web
     newName: SITE_REGISTRY/forever-web
