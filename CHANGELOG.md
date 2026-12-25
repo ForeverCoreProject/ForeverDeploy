@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.2.1](https://github.com/ForeverCoreProject/ForeverDeploy/compare/v0.2.0...v0.2.1) (2026-12-25)
+
+
+### Fixed
+
+* **local:** forever-certs carries the CA certificate the website mounts ([#113](https://github.com/ForeverCoreProject/ForeverDeploy/issues/113)) ([577bd19](https://github.com/ForeverCoreProject/ForeverDeploy/commit/577bd199d7391e9f7a8a8915d5017d274b0a522f))
+
 ## [0.2.0](https://github.com/ForeverCoreProject/ForeverDeploy/compare/v0.1.0...v0.2.0) (2026-12-25)
 
 
