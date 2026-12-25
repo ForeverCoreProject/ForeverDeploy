@@ -72,7 +72,7 @@ spec:
             - { name: overrides, mountPath: /opt/trinitycore/overrides, readOnly: true }
             - { name: logs, mountPath: /opt/trinitycore/logs }
             - { name: bridge, mountPath: /opt/trinitycore/bridge }
-        # bot chat: reads the world server's bridge folder (BOT_BRIDGE=1) and asks bot-chat in the bots namespace
+        # bot chat: reads the world server's bridge folder (BOT_BRIDGE=1) and asks bot-chat in the bots' namespace (SITE_BOTS_NAMESPACE)
         - name: bot-bridge
           image: SITE_REGISTRY/forever-bot-bridge:from-versions-env
           envFrom: [{ configMapRef: { name: forever-env } }]

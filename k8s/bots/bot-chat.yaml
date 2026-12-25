@@ -2,8 +2,8 @@
 # forever/workload=gpu and tainted nvidia.com/gpu, an NVIDIA L4), so it never competes with worldserver for memory.
 # On the CPU node it ran at ~5 tokens/s and read a ~600-token prompt at ~19 tokens/s: every reply took 30-60 s and the
 # bot bridge, which waits 20 s, dropped all of them. On the L4 a reply takes a few seconds.
-# Every realm's bot-bridge sidecar asks it at http://bot-chat.bots:11434/v1 (its forever-env); the launcher's Bots tab
-# (Server mode) manages it through the website (BOTS_NAMESPACE=bots, rbac.yaml). Models are kept on the bot-chat-models gp3 volume; the bot-chat-pull
+# Every realm's bot-bridge sidecar asks it at http://bot-chat.SITE_BOTS_NAMESPACE:11434/v1 (its forever-env); the launcher's Bots tab
+# (Server mode) manages it through the website (BOTS_NAMESPACE=SITE_BOTS_NAMESPACE, rbac.yaml). Models are kept on the bot-chat-models gp3 volume; the bot-chat-pull
 # Job downloads the model once (about 8 GB).
 #
 # Memory (measured on CPU; on the GPU the weights and KV cache live in the L4's 24 GB instead of RAM): gemma4:12b
@@ -17,14 +17,14 @@
 #   BOT_BRIDGE_MODEL evicts the old one), and it stays loaded: a reload takes ~20 s on CPU, longer than a bot line waits.
 apiVersion: v1
 kind: PersistentVolumeClaim
-metadata: { name: bot-chat-models, namespace: bots }
+metadata: { name: bot-chat-models, namespace: SITE_BOTS_NAMESPACE }
 spec:
   accessModes: [ReadWriteOnce]
   resources: { requests: { storage: 20Gi } }
 ---
 apiVersion: apps/v1
 kind: Deployment
-metadata: { name: bot-chat, namespace: bots }
+metadata: { name: bot-chat, namespace: SITE_BOTS_NAMESPACE }
 spec:
   replicas: 1
   strategy: { type: Recreate }
@@ -64,7 +64,7 @@ spec:
 ---
 apiVersion: v1
 kind: Service
-metadata: { name: bot-chat, namespace: bots }
+metadata: { name: bot-chat, namespace: SITE_BOTS_NAMESPACE }
 spec:
   selector: { app: bot-chat }
   ports: [{ name: http, port: 11434, targetPort: http }]
@@ -73,7 +73,7 @@ spec:
 # answers. Delete and re-apply to pull again.
 apiVersion: batch/v1
 kind: Job
-metadata: { name: bot-chat-pull, namespace: bots }
+metadata: { name: bot-chat-pull, namespace: SITE_BOTS_NAMESPACE }
 spec:
   backoffLimit: 20
   ttlSecondsAfterFinished: 3600

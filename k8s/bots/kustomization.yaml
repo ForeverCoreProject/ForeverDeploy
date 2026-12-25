@@ -1,12 +1,12 @@
 # The bots' chat model, shared by every realm in the cluster: bot-chat (Ollama on the GPU node) in its own namespace, so
-# no realm's apply or restart touches it. A realm's bot-bridge asks it at http://bot-chat.bots:11434/v1.
+# no realm's apply or restart touches it. A realm's bot-bridge asks it at http://bot-chat.SITE_BOTS_NAMESPACE:11434/v1.
 # The model bot-chat-pull downloads is the live group's first realm's BOT_BRIDGE_MODEL, from your site's realm list:
 # `forever realms` writes the kustomization that sets it (build/bases/bots; gitops/bases/bots in a site repo), and that
 # is the one to render.
 # Render and apply through the Makefile: make bots-diff, make bots-apply (bot-chat-pull is a one-shot: make bots-jobs).
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
-namespace: bots
+namespace: SITE_BOTS_NAMESPACE
 # every object and pod, for filtering (kubectl get pods -A -l app.kubernetes.io/part-of=forever)
 labels:
   - pairs: { app.kubernetes.io/part-of: forever, app.kubernetes.io/component: bots }

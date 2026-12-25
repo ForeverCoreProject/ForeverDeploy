@@ -133,6 +133,8 @@ impl Site {
 pub struct Names {
     pub login: String,
     pub groups: Vec<String>,
+    /// The bots' namespace (SITE_BOTS_NAMESPACE): bot-chat.
+    pub bots: String,
 }
 
 impl Names {
@@ -145,7 +147,7 @@ impl Names {
     pub(crate) fn of(env: BTreeMap<String, String>) -> Self {
         let get = |k: &str| env.get(k).cloned().filter(|v| !v.is_empty());
         let groups = ["SITE_LIVE_GROUP", "SITE_PTR_GROUP", "SITE_LTR_GROUP"].into_iter().filter_map(get).collect();
-        Self { login: get("SITE_LOGIN_NAMESPACE").unwrap_or_default(), groups }
+        Self { login: get("SITE_LOGIN_NAMESPACE").unwrap_or_default(), groups, bots: get("SITE_BOTS_NAMESPACE").unwrap_or_default() }
     }
 }
 

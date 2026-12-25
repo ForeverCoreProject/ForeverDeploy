@@ -1,5 +1,5 @@
 # The bots' model, a kind-compose project of its own (kind-compose.bots.yml, make local-up KC_PROJECT=bots), in the
-# bots namespace as on EKS (k8s/bots): every realm group's bot-bridge reaches it there (bot-chat.bots, or llama-gpu.bots
+# bots' namespace (SITE_BOTS_NAMESPACE) as on EKS (k8s/bots): every realm group's bot-bridge reaches it there (bot-chat.wow-forever-bots, or llama-gpu.wow-forever-bots
 # on this machine, local/local.env), so it comes up, moves to another model and goes down without touching a realm.
 
 services:

@@ -5,5 +5,5 @@ kind: Service
 metadata: { name: bot-chat }
 spec:
   type: ExternalName
-  externalName: bot-chat.bots.svc.cluster.local
+  externalName: bot-chat.SITE_BOTS_NAMESPACE.svc.cluster.local
   ports: [{ name: http, port: 11434 }]
