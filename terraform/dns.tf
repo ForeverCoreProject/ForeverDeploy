@@ -1,6 +1,6 @@
 ################################################################################
 # Game address: two Elastic IPs, one per public subnet, handed to the NLB by the "game" Service's
-# aws-load-balancer-eip-allocations annotation (k8s/overlays/eks). They outlive the NLB, so the realm address and the
+# aws-load-balancer-eip-allocations annotation (k8s/login/game-lb.yaml). They outlive the NLB, so the realm address and the
 # launchers built with it stay valid when the Service or the whole cluster is recreated.
 ################################################################################
 
