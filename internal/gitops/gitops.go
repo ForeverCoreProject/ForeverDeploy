@@ -973,6 +973,45 @@ func checkOne(path string, site map[string]string) (int, bool, error) {
 	return len(have), slices.Equal(want, have) && len(want) > 0, nil
 }
 
+// StaleVersions are the realms whose versions.env names other server versions than Kargo put in their overlay, one line
+// each. Argo CD runs the overlay's, but `make realm-diff`, kind-compose and Forever Control read versions.env, so such a
+// realm would go back to it there. Only the server images are compared (forever-trinitycore, forever-bot-bridge).
+func StaleVersions(siteDir, realmsDir string, site map[string]string) ([]string, error) {
+	apps, err := Apps(realmsDir, site)
+	if err != nil {
+		return nil, err
+	}
+	keys := map[string]string{ServerImages[0]: "WORLDSERVER_TAG", ServerImages[1]: "BOT_BRIDGE_TAG"}
+	var out []string
+	for _, app := range apps {
+		if !app.Realm {
+			continue
+		}
+		realm := strings.TrimPrefix(app.Path, Bases+"/")
+		kept, err := KeptTags(filepath.Join(siteDir, "gitops", "apps", app.Name, "kustomization.yaml"))
+		if err != nil {
+			return nil, err
+		}
+		file := filepath.Join(realmsDir, realm, "versions.env")
+		versions := repo.Env(file)
+		names := make([]string, 0, len(kept))
+		for name := range kept {
+			names = append(names, name)
+		}
+		sort.Strings(names)
+		for _, name := range names {
+			key := keys[name[strings.LastIndex(name, "/")+1:]]
+			deployed := fmt.Sprint(kept[name])
+			if key == "" || versions[key] == deployed {
+				continue
+			}
+			out = append(out, fmt.Sprintf("%s: %s=%s, but Kargo deployed %s (Argo CD runs that; set the file to it)",
+				relTo(siteDir, file), key, versions[key], deployed))
+		}
+	}
+	return out, nil
+}
+
 // Check renders every overlay and compares it with what `make render` gives for the same commit and site.env (server
 // versions apart), saying one line each.
 func Check(root, siteDir string, say func(string)) error {
@@ -1003,6 +1042,14 @@ func Check(root, siteDir string, say func(string)) error {
 		return refuse("gitops/%s does not match %s: run write", Bases, relTo(siteDir, realmsDir))
 	}
 	say(fmt.Sprintf("%s: what %s gives", Bases, relTo(siteDir, realmsDir)))
+	// a warning, not a failure: what Argo CD runs is the overlay's
+	behind, err := StaleVersions(siteDir, realmsDir, site)
+	if err != nil {
+		return err
+	}
+	for _, line := range behind {
+		say("warning: " + line)
+	}
 	wrong := 0
 	for _, path := range found {
 		count, same, err := checkOne(path, site)
