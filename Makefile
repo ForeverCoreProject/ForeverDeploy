@@ -270,11 +270,14 @@ realm-jobs: realms build/site.sed
 
 # The login's certificates (internal/certs, `forever certs`): your own root CA and bnetserver's certificate, in your
 # site's certs/ (keep it out of git). An existing CA is kept: every launcher is built with it (FOREVER_CA_CERT).
+# forever-certs holds bnetserver's certificate and key, and the CA certificate the website offers players
+# (ForeverLauncher's k8s/web.yaml mounts forever_root_ca.crt): never the CA's key.
 SITE_CERT    = $(SITE_DIR)/certs/forever.cert.pem
 SITE_KEY     = $(SITE_DIR)/certs/forever.key.pem
 SITE_CA      = $(SITE_DIR)/certs/ca/forever_root_ca.crt
 CERTS_SECRET = $(1) create secret generic forever-certs --from-file=forever.cert.pem="$(SITE_CERT)" \
-               --from-file=forever.key.pem="$(SITE_KEY)" --dry-run=client -o yaml | $(1) apply -f - >/dev/null && \
+               --from-file=forever.key.pem="$(SITE_KEY)" --from-file=forever_root_ca.crt="$(SITE_CA)" \
+               --dry-run=client -o yaml | $(1) apply -f - >/dev/null && \
                echo "forever-certs from $(SITE_DIR)/certs"
 certs:
 	@$(FOREVER) certs -site=$(SITE_DIR) $(if $(RENEW),-renew)
