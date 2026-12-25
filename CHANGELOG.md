@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.3.0](https://github.com/ForeverCoreProject/ForeverDeploy/compare/v0.2.1...v0.3.0) (2026-12-25)
+
+
+### Added
+
+* **website:** the website, admin page and launcher at v2.5.0 ([#115](https://github.com/ForeverCoreProject/ForeverDeploy/issues/115)) ([bf77a41](https://github.com/ForeverCoreProject/ForeverDeploy/commit/bf77a415704b4a21942adbcc7206db3d70bd941f))
+
 ## [0.2.1](https://github.com/ForeverCoreProject/ForeverDeploy/compare/v0.2.0...v0.2.1) (2026-12-25)
 
 
