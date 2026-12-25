@@ -46,10 +46,10 @@ patches:
       - op: add
         path: /spec/template/spec/containers/0/env/-
         value: { name: LAUNCHER_REPO, value: from-web-env }
-      # the launcher release offered and updated to (ForeverLauncher #24)
+      # the launcher release offered and updated to (ForeverLauncher #24): SITE_LAUNCHER_TAG, versions.env's LAUNCHER_TAG by default
       - op: add
         path: /spec/template/spec/containers/0/env/-
-        value: { name: LAUNCHER_TAG, value: from-versions-env }
+        value: { name: LAUNCHER_TAG, value: SITE_LAUNCHER_TAG }
       # the bots' chat model runs in its own namespace (k8s/bots); needs a website with BOTS_NAMESPACE (ForeverLauncher #45)
       - op: add
         path: /spec/template/spec/containers/0/env/-
@@ -120,7 +120,3 @@ replacements:
     targets:
       - select: { kind: Deployment, name: web }
         fieldPaths: ["spec.template.spec.containers.[name=web].env.[name=LAUNCHER_REPO].value"]
-  - source: { kind: ConfigMap, name: versions, fieldPath: data.LAUNCHER_TAG }
-    targets:
-      - select: { kind: Deployment, name: web }
-        fieldPaths: ["spec.template.spec.containers.[name=web].env.[name=LAUNCHER_TAG].value"]

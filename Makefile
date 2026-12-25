@@ -133,11 +133,17 @@ REALM_RULESET = $(word 2,$(subst /, ,$(REALM)))
 export AWS_PROFILE AWS_REGION SITE_LOGIN_NAMESPACE
 
 # Rebuilt on every run: with CONTEXT=kind-forever, local/site.env's addresses (127.0.0.1) come first and win;
-# site.defaults.env comes last, so it fills in only the names site.env leaves out
-build/site.sed: $(SITE) site.defaults.env FORCE
+# site.defaults.env comes next, so it fills in only the names site.env leaves out; last, SITE_LAUNCHER_TAG is
+# versions.env's LAUNCHER_TAG unless the site names one (repo.FillDerived does the same for the forever command). A site
+# serving its own launcher (another SITE_LAUNCHER_REPO) must name its release: LAUNCHER_TAG is this repo's launcher's.
+DEFAULT_LAUNCHER_REPO := $(shell sed -n 's/^SITE_LAUNCHER_REPO=//p' site.defaults.env)
+build/site.sed: $(SITE) site.defaults.env versions.env FORCE
 	@test -f $(SITE) || { echo "no $(SITE): copy site.env.example there and fill it in" >&2; exit 1; }
+	@[ -n "$(SITE_LAUNCHER_TAG)" ] || [ "$(SITE_LAUNCHER_REPO)" = "$(DEFAULT_LAUNCHER_REPO)" ] || \
+	  { echo "site.env sets SITE_LAUNCHER_REPO=$(SITE_LAUNCHER_REPO) but no SITE_LAUNCHER_TAG: name its release" >&2; exit 1; }
 	@mkdir -p build && { $(if $(filter kind-forever,$(CONTEXT)),sed -n 's/^\(SITE_[A-Z_]*\)=\(.*\)$$/s|\1|\2|g/p' local/site.env;) \
-	  sed -n 's/^\(SITE_[A-Z_]*\)=\(.*\)$$/s|\1|\2|g/p' $(SITE) site.defaults.env; } > $@.tmp && \
+	  sed -n 's/^\(SITE_[A-Z_]*\)=\(.*\)$$/s|\1|\2|g/p' $(SITE) site.defaults.env; \
+	  sed -n 's/^LAUNCHER_TAG=\(.*\)$$/s|SITE_LAUNCHER_TAG|\1|g/p' versions.env; } > $@.tmp && \
 	  { cmp -s $@.tmp $@ && rm $@.tmp || mv $@.tmp $@; }
 
 .PHONY: FORCE

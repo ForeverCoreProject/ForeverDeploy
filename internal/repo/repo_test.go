@@ -63,3 +63,31 @@ func TestSiteDirIsGivenElseTheEnvironment(t *testing.T) {
 		t.Errorf("~/site: %s", got)
 	}
 }
+
+func TestFillDerivedLauncherTag(t *testing.T) {
+	root := t.TempDir()
+	write := func(name, text string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(root, name), []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("site.defaults.env", "SITE_LAUNCHER_REPO=Org/ForeverLauncher\n")
+	write("versions.env", "LAUNCHER_TAG=v1.15.0\n")
+
+	site := map[string]string{"SITE_LAUNCHER_REPO": "Org/ForeverLauncher"}
+	if err := FillDerived(root, site); err != nil || site["SITE_LAUNCHER_TAG"] != "v1.15.0" {
+		t.Fatalf("default repo: %v, tag %q, want versions.env's v1.15.0", err, site["SITE_LAUNCHER_TAG"])
+	}
+
+	site = map[string]string{"SITE_LAUNCHER_REPO": "me/ForeverLauncher", "SITE_LAUNCHER_TAG": "v1.0.0"}
+	if err := FillDerived(root, site); err != nil || site["SITE_LAUNCHER_TAG"] != "v1.0.0" {
+		t.Fatalf("own tag: %v, tag %q, want the site's v1.0.0", err, site["SITE_LAUNCHER_TAG"])
+	}
+
+	// a fork's launcher with this repo's release would offer a release the fork does not have
+	site = map[string]string{"SITE_LAUNCHER_REPO": "me/ForeverLauncher"}
+	if err := FillDerived(root, site); err == nil {
+		t.Fatalf("another repo without a tag was given %q", site["SITE_LAUNCHER_TAG"])
+	}
+}
