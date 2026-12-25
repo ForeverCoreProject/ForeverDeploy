@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Masterminds/semver/v3"
+
 	"github.com/ForeverCoreProject/ForeverDeploy/internal/repo"
 	"github.com/ForeverCoreProject/ForeverDeploy/internal/value"
 )
@@ -349,7 +351,16 @@ func TestFreightNeedsBothImagesAtOneVersionPTRTakesRCsAndLiveFinalVersions(t *te
 	same(t, "live's constraint", c, ">=0.1.0")
 	same(t, "live's tags", re, []any{finalTags})
 	c, re = tags("Warehouse/server-rc")
-	same(t, "ptr's constraint", c, ">=0.1.0-0")
+	same(t, "ptr's constraint", c, rcFloor)
+	floor, err := semver.NewConstraint(rcFloor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for v, want := range map[string]bool{"0.1.44-rc.7": false, "0.1.46": false, "0.1.47-rc.1": true, "0.1.47-rc.12": true, "0.2.0-rc.1": true} {
+		if got := floor.Check(semver.MustParse(v)); got != want {
+			t.Errorf("%s within %s: %v, want %v", v, rcFloor, got, want)
+		}
+	}
 	same(t, "ptr's tags", re, []any{rcTags})
 	for tag, want := range map[string][2]bool{
 		"v0.1.46": {true, false}, "v0.1.46-rc.1": {false, true}, "v0.1.46-rc.12": {false, true},
