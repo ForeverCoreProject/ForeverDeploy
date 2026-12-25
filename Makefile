@@ -22,7 +22,7 @@
 #   make bots-jobs       re-run bot-chat-pull (downloads the model)
 #   make bots-move       one time: bot-chat from the forever namespace to bots
 #   make versions        every pinned version in one table
-#   make tf-plan         terraform (AWS_PROFILE is set for you)
+#   make tf-plan         terraform (AWS_PROFILE is set for you; TARGET=<address>: only that resource)
 #   make compose-config  the realm as compose services, fully resolved
 #   make kc-dry-run      login, live and PTR through kind-compose onto EKS, server-side dry run (KC_TARGET=local: this
 #                        machine; KC_PROJECT=ltr: the LTR's project)
@@ -406,10 +406,14 @@ tf-init:
 	terraform -chdir=terraform init -reconfigure -backend-config=$(SITE_DIR)/backend.hcl
 # The RDS master password comes from secrets.env (RDS_ADMIN_PASSWORD); without it a plan would clear it
 TF := set -a; . $(SECRETS); set +a; TF_VAR_db_master_password="$$RDS_ADMIN_PASSWORD" TF_VAR_web_origin_secret="$${WEB_ORIGIN_SECRET:-}" TF_VAR_live_group="$(SITE_LIVE_GROUP)" TF_VAR_ptr_group="$(SITE_PTR_GROUP)" TF_CLI_ARGS_plan="-var-file=$(SITE_DIR)/terraform.tfvars" TF_CLI_ARGS_apply="-var-file=$(SITE_DIR)/terraform.tfvars" terraform -chdir=terraform
+# TARGET=<address> (several, space-separated): plan or apply only those, for a change that must not bring in drift the
+# rest of the plan holds, such as a node group's newer image, which replaces every node and restarts every world server
+TARGET  ?=
+TF_TARGET = $(foreach t,$(TARGET),-target='$(t)')
 tf-plan:
-	@$(TF) plan
+	@$(TF) plan $(TF_TARGET)
 tf-apply:
-	@$(TF) apply
+	@$(TF) apply $(TF_TARGET)
 
 # --- compose ---------------------------------------------------------------------------------------------------------
 COMPOSE := docker compose --project-directory compose $(ENV_FILES) -f compose/docker-compose.yml
