@@ -2,7 +2,7 @@
 # Backups: a daily EBS snapshot of the MySQL volume (accounts, characters, the bots' database), kept
 # var.mysql_snapshot_retention days. Data Lifecycle Manager rather than AWS Backup or a mysqldump CronJob: no vault, no
 # extra pod, image or IAM role in the cluster; it picks up the volume by the tag the gp3-mysql StorageClass puts on it.
-# Snapshots are crash-consistent, which InnoDB recovers from like a power cut. Restore: k8s/README.md, "Backups".
+# Snapshots are crash-consistent, which InnoDB recovers from like a power cut. Restore: a new volume from the snapshot.
 ################################################################################
 
 locals {

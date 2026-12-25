@@ -50,6 +50,17 @@ specific to your server is here.
 | `backend.hcl` | Terraform's S3 state backend (AWS only) | `backend.hcl.example` |
 | `terraform.tfvars` | Terraform's variables (AWS only) | `terraform/terraform.tfvars.example` |
 
+The repo carries tokens (`SITE_REGISTRY`, `SITE_DB_HOST`, …) where your values go; every `make` target that renders
+k8s, compose or kind-compose replaces them from `site.env` and stops with "site.env is missing: …" if one is not
+set, so a placeholder never reaches the cluster.
+
+Some names have defaults: `site.defaults.env` in this repo holds this deployment's namespaces (the login's,
+`SITE_LOGIN_NAMESPACE`, and the realm groups', `SITE_LIVE_GROUP`, `SITE_PTR_GROUP`, `SITE_LTR_GROUP`). A key set in
+your `site.env` wins; one left out keeps the default. The Makefile, terraform (through `make tf-plan` / `tf-apply`) and
+`forever gitops` all read it. So far the login, the website, the admin page, the bots' rights, `rds-init` and the
+local cluster follow these names, and so do the realm groups ("Your realms") and the kind-compose projects
+("kind-compose").
+
 ### Run it on this machine
 
 With no AWS account at all, the whole server runs on a local kind cluster (`kind-compose`, which runs kind-aws's
@@ -67,8 +78,63 @@ make local-up GAME_DATA=<your extracted data folder>           # makes your cert
 The website is then on <http://127.0.0.1:8088>: sign up there. Players need a launcher built for your server: in a fork
 of ForeverLauncher, set `FOREVER_CA_CERT` to your `certs/ca/forever_root_ca.crt`, `FOREVER_SERVER_ADDRESS` to
 `127.0.0.1` and `FOREVER_WEBSITE` to `http://127.0.0.1:8088` (ForeverLauncher's README, "Publish the launcher for your
-server"). The game data, certificates and databases stay between runs: `make local-down` stops the server,
+server"). To have the local website offer it, set `SITE_LAUNCHER_REPO` and `SITE_LAUNCHER_TAG` in your `site.env`. The game data, certificates and databases stay between runs: `make local-down` stops the server,
 `make local-delete` removes everything.
+
+### Run it on AWS
+
+The same server on EKS in your own AWS account: `terraform/` builds the cluster, RDS, the data bucket and the
+addresses, and the `make` targets deploy onto it. It costs a few hundred dollars a month, more with bigger nodes, and
+the bots' GPU node adds about $0.80 an hour unless you leave it out (`gpu_node_count = 0`; `terraform/README.md`,
+"Rough monthly cost" and "Node sizing"). Decide that before the first apply.
+What you need besides the local list: an AWS CLI profile with admin rights in the account, Terraform 1.10 or later,
+and `gh`.
+
+1. **Your site.** A private repo of its own ("Keeping your site in a private repo") or a folder; copy
+   `site.env.example`, `secrets.env.example`, `backend.hcl.example` and `terraform/terraform.tfvars.example` into it
+   (as `site.env`, `secrets.env`, `backend.hcl`, `terraform.tfvars`). Fill in `secrets.env` (each password
+   `openssl rand -hex 24`, `WEB_ORIGIN_SECRET` `openssl rand -hex 32`), `AWS_PROFILE` and `AWS_REGION` in `site.env`,
+   and `aws_profile` in `terraform.tfvars`. Set `SITE_DIR` (and `SECRETS`, if `secrets.env` is elsewhere) on the
+   command line or in `~/.config/forever/forever.mk`.
+2. **Terraform's state bucket**, by hand once (versioned, private), named in `backend.hcl`. Read
+   `terraform/README.md`, "Before the first apply", then:
+   ```sh
+   make tf-init && make tf-plan && make tf-apply       # ~20 min
+   $(cd terraform && terraform output -raw kubeconfig_command)
+   ```
+3. **`site.env` from `terraform output`** (`terraform/README.md`, "Bring-up", has which output goes where). Each realm
+   group's own address (`SITE_<GROUP>_ADDRESS`, `SITE_WOW_FOREVER_LIVE_ADDRESS` for the example realm list) is its
+   load balancer's name, which AWS gives only once it exists: put `pending` for now (step 7). Without
+   `enable_https_edge` there is no `website_https_url`: the website is at its Ingress's address
+   (`kubectl --context forever get ingress -A` after step 7), which `SITE_WEBSITE_URL` only records.
+4. **Your realm list** (`cp -R realms <site>/realms`, "Your realms"): names, rates, bots. Without it the example is used.
+5. **The login's namespace and Secrets** (the namespace is `SITE_LOGIN_NAMESPACE`, `wow-forever-login` by default):
+   ```sh
+   ns=wow-forever-login; k="kubectl --context forever -n $ns"; set -a; . <site>/secrets.env; set +a
+   kubectl --context forever create namespace $ns
+   $k create secret generic forever-secrets --from-literal=DB_PASSWORD="$DB_PASSWORD"
+   $k create secret generic forever-web-secrets --from-literal=SOAP_PASSWORD="$SOAP_PASSWORD"
+   $k create secret generic rds-admin --from-literal=password="$RDS_ADMIN_PASSWORD"
+   make web-origin-secret                              # CLIENT_IP_SECRET, which CloudFront sends too
+   make certs certs-secret                             # your CA and the login's certificate ("Certificates")
+   make render && kubectl --context forever apply -f build/rds-init.yaml   # the databases and the trinity user
+   $k wait --for=condition=complete job/rds-init --timeout=300s
+   ```
+6. **The game data** ("Game data"): `make data-upload GAME_DATA=<folder>`.
+7. **Deploy:** `make diff`, then `make apply` (the login, the bots, every realm group and realm, the website). Then
+   `make secrets-copy` (the realms' database password into their groups' namespaces) and
+   `make realm-jobs REALM=<group>` for each group (its game data onto its volume). Once a group's load balancer is up,
+   put its name in `site.env` and apply the group's realms again:
+   ```sh
+   kubectl --context forever -n <group> get svc game -o jsonpath='{.status.loadBalancer.ingress[0].hostname}'
+   make realm-apply REALM=<group>/<ruleset>            # each realm of the group
+   ```
+8. **Your launcher**: a fork of ForeverLauncher with `FOREVER_CA_CERT` (your `certs/ca/forever_root_ca.crt`),
+   `FOREVER_SERVER_ADDRESS` (`SITE_PUBLIC_ADDRESS`) and `FOREVER_WEBSITE` (`SITE_WEBSITE_URL`), released from its
+   Actions (its README, "Publish the launcher for your server"). Set `SITE_LAUNCHER_REPO` to the fork and
+   `SITE_LAUNCHER_TAG` to the release in `site.env`, then `make web-diff` and `make web-apply`.
+9. **Sign up** on the website, and play. To run deploys from git instead of your machine from then on, see "Deploying
+   with Argo CD and Kargo".
 
 ### Certificates
 
@@ -93,18 +159,6 @@ The world servers need the maps and client data extracted from your own client: 
 - **AWS:** `make data-upload GAME_DATA=<folder>` puts it in your bucket (`SITE_DATA_BUCKET`, `data/`); then
   `make realm-jobs REALM=<group>` copies it onto each realm group's volume. A local cluster of a site with an AWS
   profile reads it from the bucket instead.
-
-The repo carries tokens (`SITE_REGISTRY`, `SITE_DB_HOST`, …) where your values go; every `make` target that renders
-k8s, compose or kind-compose replaces them from `site.env` and stops with "site.env is missing: …" if one is not
-set, so a placeholder never reaches the cluster. To start a new deployment: copy the templates, `make tf-init`,
-`make tf-apply`, then fill `site.env` from `terraform output`.
-
-Some names have defaults: `site.defaults.env` in this repo holds this deployment's namespaces (the login's,
-`SITE_LOGIN_NAMESPACE`, and the realm groups', `SITE_LIVE_GROUP`, `SITE_PTR_GROUP`, `SITE_LTR_GROUP`). A key set in
-your `site.env` wins; one left out keeps the default. The Makefile, terraform (through `make tf-plan` / `tf-apply`) and
-`forever gitops` all read it. So far the login, the website, the admin page, the bots' rights, `rds-init` and the
-local cluster follow these names, and so do the realm groups ("Your realms") and the kind-compose projects
-("kind-compose").
 
 ### Your realms
 
@@ -688,12 +742,7 @@ now `local/kind-aws.yml` (and `KIND_AWS`, now a command prefix, `kind-compose pl
 
 ## Infrastructure
 
-`terraform/` was moved here from ForeverCore's release branch (then `eks`, `docker/terraform`) with its state unchanged
-(the same S3 backend, configured in `terraform/`): `make tf-plan` reports no changes. Its own
-README still describes the old paths.
-ForeverCore no longer carries any of it (ForeverCore #25): it builds and publishes the images, and everything about
-running them is here.
-
-**Local files.** Only `~/.config/forever/eks/secrets.env` is still used (the Makefile reads it). The rest of that
-folder was superseded by this repo and moved to `~/.config/forever/eks/retired-2026-12-14/` as a fallback; delete
-it once nothing needs it.
+`terraform/` is the AWS side: the cluster and its node groups, RDS, the data bucket, the game addresses, the website's
+CloudFront edge, the launcher downloads, backups, and, with `enable_gitops`, Argo CD and Kargo. Its README has what
+each file creates, the outputs, sizing, cost and teardown. Run it only through `make tf-init`, `make tf-plan` and
+`make tf-apply`, which read your site's `backend.hcl`, `terraform.tfvars` and passwords.

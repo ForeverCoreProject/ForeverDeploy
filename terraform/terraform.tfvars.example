@@ -4,9 +4,12 @@ environment                       = "dev"
 platform                          = "games"
 create_github_oidc_provider       = false
 manage_bucket_public_access_block = false
-node_instance_type                = "m7g.xlarge" # org SCP allows only listed types; c7g.xlarge (8 GiB) OOMKilled the worldserver
+node_instance_type                = "m7g.xlarge" # 16 GiB: a c7g.xlarge (8 GiB) ran the worldserver with bots out of memory
 enable_launcher_downloads         = true
 enable_rds                        = true
+# The bots' chat model on a GPU node (gpu.tf), about $0.80 an hour on demand: 0 leaves it out (then BOT_BRIDGE=0 in
+# each realm.env, and the bots use their built-in lines)
+# gpu_node_count = 0
 # An upstream TrinityCore flavor (README, "Flavors"): its ECR repository, and its realm group's read access to its game
 # data. Only for the flavors you turn on.
 # enable_wotlk_335   = true

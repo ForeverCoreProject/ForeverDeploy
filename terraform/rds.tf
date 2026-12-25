@@ -3,7 +3,7 @@
 # 3306 from the cluster's nodes (pods use the node security group with the VPC CNI). Automated backups with
 # point-in-time restore, deletion protection and a final snapshot, so the accounts and characters outlive the cluster.
 #
-# The master user is only for the one-off setup (the same SQL as ../mysql-init/01-trinity.sh: the five databases and
+# The master user is only for the one-off setup (k8s/jobs/rds-init.yaml: the databases and
 # the trinity user); the game connects as trinity. Pass the master password from outside, never in a file in git:
 #   TF_VAR_db_master_password=... terraform apply
 ################################################################################

@@ -1,9 +1,11 @@
 # AWS EKS for the ForeverCore server and website
 
-Terraform for a small EKS cluster in your own AWS account that runs the server (`../k8s/overlays/eks`) and the
-sign-up website (ForeverLauncher `k8s/`). Minimal on purpose: one cluster, two nodes, no service mesh,
-no ExternalDNS. MySQL runs in the cluster on EBS by default, or on RDS with `enable_rds` (`rds.tf`), which keeps the
-accounts and characters outside the cluster with point-in-time restore.
+Terraform for a small EKS cluster in your own AWS account that runs the server and the sign-up website, as this
+repo's realm list, `k8s/` and the website's manifests describe them. Minimal on purpose: one cluster, two nodes, no
+service mesh, no ExternalDNS. The databases are on RDS (`enable_rds = true`, as `terraform.tfvars.example` sets it),
+which keeps the accounts and characters outside the cluster with point-in-time restore. Run it only through
+`make tf-init`, `make tf-plan` and `make tf-apply` in the repo's root: they pass your site's `backend.hcl`,
+`terraform.tfvars` and passwords. The steps from nothing to a running server are in the repo's README, "Run it on AWS".
 
 | File | What it creates |
 |---|---|
@@ -55,53 +57,51 @@ Check the target account read-only first:
 
 ## Bring-up
 
+The whole sequence, from the state bucket to the launcher, is the repo's README, "Run it on AWS". The terraform part:
+
 ```sh
-cp terraform.tfvars.example terraform.tfvars   # aws_profile, and domain/hosted_zone_id if you have them
-terraform init
-terraform apply                                # ~15-20 min, mostly the EKS control plane
-$(terraform output -raw kubeconfig_command)    # context "forever"
+make tf-init                                   # your site's backend.hcl
+make tf-plan && make tf-apply                  # ~15-20 min, mostly the EKS control plane
+$(cd terraform && terraform output -raw kubeconfig_command)   # adds the context named cluster_name ("forever")
 kubectl --context forever get nodes
 ```
 
-Then, in order (details in `../k8s/README.md`, "AWS EKS"):
+Outputs, and where each goes in your `site.env`:
 
-1. upload the extracted game data to `s3://<data_bucket>/data/` with your own profile (`aws s3 sync`, ~2 GB);
-2. create the namespace, `forever-secrets` (passwords), `forever-certs` (server cert/key + CA cert) and the
-   `mysql-init` / `overrides` ConfigMaps;
-3. set the GitHub repository variables `AWS_ECR_PUSH_ROLE_ARN` = `github_actions_role_arn` and `AWS_ACCOUNT_ID` =
-   `aws_account_id` in each repository of `github_repositories`; ForeverCore's Images workflow pushes the server images with each release,
-   and ForeverLauncher's Website image workflow pushes `forever-web:<short SHA>` for every commit on its `main`;
-4. `terraform output -raw eks_params_env > ../k8s/overlays/eks/params.env`, set the image registry and tag in the
-   overlay, `kubectl --context forever apply -k ../k8s/overlays/eks`;
-5. the website (ForeverLauncher `k8s/README.md`), then `website_alb_ready = true` and `terraform apply` again for
-   its DNS records;
-6. build the launcher with `FOREVER_SERVER_ADDRESS` = `terraform output -raw game_address`.
+| Output | `site.env` |
+|---|---|
+| `db_endpoint` | `SITE_DB_HOST` |
+| `game_address` | `SITE_PUBLIC_ADDRESS`, and the launcher's `FOREVER_SERVER_ADDRESS` |
+| `game_eip_allocation_ids` | `SITE_GAME_EIP_ALLOCATIONS`, joined with commas |
+| `data_bucket` | `SITE_DATA_BUCKET` |
+| `website_https_url` | `SITE_WEBSITE_URL` (with `enable_https_edge`) |
+| `admin_alb_security_group` | `SITE_ADMIN_ALB_SG` (with `enable_https_edge`) |
+| `ecr_registry` | `SITE_REGISTRY`, only for a site that pushes its own images to ECR |
 
-Outputs: `cluster_name`, `kubeconfig_command`, `aws_account_id`, `ecr_registry`, `ecr_repository_urls`,
-`data_bucket`, `game_eip_public_ips`, `game_eip_allocation_ids`, `game_address`, `website_certificate_arn`,
-`github_actions_role_arn`, `data_sync_role_arn`, `lb_controller_role_arn`, `ebs_csi_role_arn`, `eks_params_env`,
-`db_endpoint` (with `enable_rds`: `DB_HOST` in `forever-env`), `launcher_downloads_bucket` and
-`launcher_downloads_domain` (with `enable_launcher_downloads`: upload with `aws s3 cp <file> s3://<bucket>/launchers/`
-and point the website's `LAUNCHER_*_URL` at the domain).
-
-With `enable_rds`, run the one-off database setup (the five databases and the `trinity` user, the same SQL as
-`../mysql-init/01-trinity.sh`) against `db_endpoint` as the master user, set `DB_HOST` to it, and leave the MySQL
-StatefulSet out of the overlay.
+The others: `cluster_name`, `kubeconfig_command`, `aws_account_id`, `ecr_repository_urls`, `game_eip_public_ips`,
+`website_certificate_arn`, `github_actions_role_arn` (with `github_repositories`: the repository variable
+`AWS_ECR_PUSH_ROLE_ARN` of each, beside `AWS_ACCOUNT_ID`), `data_sync_role_arn`, `lb_controller_role_arn`,
+`ebs_csi_role_arn`, `admin_https_url`, `eks_params_env` (the same three values as `site.env`, kept for reference), and
+`launcher_downloads_bucket` / `launcher_downloads_domain` (with `enable_launcher_downloads`).
 
 ## The game address
 
 The NLB is created by the AWS Load Balancer Controller from the `game` Service, not by terraform, but it uses the two
 Elastic IPs terraform allocated (one per public subnet, the `aws-load-balancer-eip-allocations` annotation). The
 realm address (`PUBLIC_ADDRESS`) is `game.<domain>` (an A record with both EIPs) or, without a domain, the first EIP.
-bnetserver accepts a host name in `auth.realmlist.address` and resolves it itself; see `../k8s/README.md`, "How the
-realm address works", for the source references and the trade-off.
+bnetserver accepts a host name in `auth.realmlist.address` and resolves it itself. That address is the login's: each
+realm group also has an NLB of its own for its world ports (`build/bases/<group>/game-lb.yaml`), without an Elastic
+IP, whose DNS name is that group's `SITE_<GROUP>_ADDRESS`.
 
 ## Node sizing
 
 `t4g.large` × 2 (arm64, 2 vCPU / 8 GiB each). The worldserver with ~220 bots uses ~3.8 GB, MySQL ~1 GB with its
 512 MB buffer pool; with the system pods that is ~6 GiB, which one node's ~7 GiB allocatable would only just hold.
 Two nodes leave room for a node replacement, keep the worldserver and MySQL on different nodes, and put one node in
-each AZ. Per-pod requests and limits: `../k8s/README.md`, "Node sizing".
+each AZ. Per-pod requests and limits are in the manifests (`k8s/`, and the realm's in `build/bases/` after `make realms`).
+The bots' chat model has a GPU node of its own (`gpu.tf`, `gpu_node_count`, default 1: a g6.xlarge on demand, about $0.80 an
+hour); `gpu_node_count = 0` leaves it out, with `BOT_BRIDGE=0` in each realm's `realm.env` so the bots use their
+built-in lines.
 
 ## Rough monthly cost (us-east-1, on-demand, always on)
 
@@ -130,8 +130,10 @@ control plane and the NAT gateway are the fixed floor (~$106).
 ## Teardown
 
 1. Delete what Kubernetes created in AWS first, or `terraform destroy` stalls on the VPC (the NLB, the ALB and their
-   security groups and ENIs are the controller's): `../k8s/README.md`, "Teardown".
-2. Snapshot or dump MySQL if you want to keep accounts and characters (`../k8s/README.md`, "Backups"). On RDS,
+   security groups and ENIs are the controller's): delete every LoadBalancer Service and Ingress
+   (`kubectl --context forever get svc,ingress -A`; the login's `game`, each realm group's `game`, the website's and
+   the admin page's Ingress), then wait until `aws elbv2 describe-load-balancers` no longer lists them.
+2. Snapshot or dump MySQL if you want to keep accounts and characters. On RDS,
    the destroy itself takes a final snapshot (`<name>-mysql-final`); deletion protection is lifted by step 3.
 3. `allow_destroy_with_data = true` in `terraform.tfvars`, `terraform apply` (lets terraform empty the data bucket
    and the ECR repositories), then `terraform destroy`.

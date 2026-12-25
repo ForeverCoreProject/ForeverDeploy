@@ -60,7 +60,7 @@ output "ebs_csi_role_arn" {
 }
 
 output "eks_params_env" {
-  description = "terraform output -raw eks_params_env > ../k8s/overlays/eks/params.env"
+  description = "The login's address, its Elastic IPs and the data bucket, as site.env's SITE_PUBLIC_ADDRESS, SITE_GAME_EIP_ALLOCATIONS and SITE_DATA_BUCKET take them."
   value       = <<-EOT
     PUBLIC_ADDRESS=${local.game_address}
     GAME_EIP_ALLOCATIONS=${join(",", aws_eip.game[*].allocation_id)}
