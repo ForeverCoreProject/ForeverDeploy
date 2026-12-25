@@ -152,7 +152,7 @@ Render every overlay and compare it with make render.
 Usage: forever gitops check -site=<dir>
 
   Renders every overlay in DIR/gitops/apps/ and compares it with what
-  'make render' gives for the same commit and site.env (server versions
+  'make render' gives for the same commit and site.env (world server versions
   apart), one line each. Exits 1 when any differs. 'make gitops-check' runs it.
 
 Options:
@@ -170,9 +170,9 @@ Usage: forever gitops write -site=<dir> [options]
 
   Writes DIR/gitops/: this repo at a commit (a submodule), an overlay per app,
   the Argo CD applications and the Kargo project. Run it again after a change
-  to this repo or to site.env. Server versions already in the overlays are
-  kept (Kargo moves those); everything else is written again. 'make gitops'
-  runs it, then check.
+  to this repo or to site.env. World server versions already in the overlays
+  are kept (Kargo moves those); everything else, the login's and the bot
+  bridges' versions too, is written again. 'make gitops' runs it, then check.
 
 Options:
 

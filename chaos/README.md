@@ -44,11 +44,11 @@ BOTS=off chaos/world/run.sh 90s       # bots off
 
 It needs, besides what the website's tests need:
 
-- **The server image in local docker**, `forever-trinitycore:<the realm's WORLDSERVER_TAG>` (`SERVER_IMAGE` names
+- **The server image in local docker**, `forever-worldserver:<the realm's WORLDSERVER_TAG>` (`SERVER_IMAGE` names
   another). Pull it from your registry once and tag it without the registry:
   ```sh
   aws ecr get-login-password | docker login --username AWS --password-stdin <registry>
-  docker pull <registry>/forever-trinitycore:<tag> && docker tag <registry>/forever-trinitycore:<tag> forever-trinitycore:<tag>
+  docker pull <registry>/forever-worldserver:<tag> && docker tag <registry>/forever-worldserver:<tag> forever-worldserver:<tag>
   docker logout <registry>
   ```
 - **The game data** in `build/game-data` (`GAME_DATA` says otherwise): `dbc`, `maps`, `vmaps`, and `mmaps` for the bots.

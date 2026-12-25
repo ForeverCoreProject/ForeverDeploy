@@ -4,7 +4,10 @@
 
 locals {
   ecr_repositories = toset(concat(
-    ["forever-trinitycore", "forever-bot-bridge", "forever-web"],
+    # the world server (ForeverCore), the login server (ForeverBnetServer), the bot bridge (BotBridge), the website
+    ["forever-worldserver", "forever-bnetserver", "forever-bot-bridge", "forever-web"],
+    # the world server's old name, which also ran the login: drop it once no site runs it
+    ["forever-trinitycore"],
     # the upstream TrinityCore flavors (flavors/<flavor>/), each built by ForeverCore's "Upstream images" workflow into
     # its own repository: off until the flavor is wanted (README, "Flavors")
     var.enable_cata_classic ? ["trinitycore-cata-classic"] : [],

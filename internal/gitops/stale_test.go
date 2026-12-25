@@ -9,8 +9,8 @@ import (
 	"testing"
 )
 
-// TestStaleVersions: a realm whose versions.env is behind the server versions Kargo put in its overlay is named; one in
-// step, and an image that is not a server's, are not.
+// TestStaleVersions: a realm whose versions.env is behind the world server version Kargo put in its overlay is named;
+// one in step, and an image Kargo does not move (the bot bridge's, mysql), are not.
 func TestStaleVersions(t *testing.T) {
 	site := t.TempDir()
 	realmsDir := filepath.Join(site, "realms")
@@ -24,7 +24,7 @@ func TestStaleVersions(t *testing.T) {
 	overlay := func(tag string) string {
 		return "images:\n" +
 			"  - { name: SITE_REGISTRY/forever-bot-bridge, newName: r/forever-bot-bridge, newTag: " + tag + " }\n" +
-			"  - { name: SITE_REGISTRY/forever-trinitycore, newName: r/forever-trinitycore, newTag: " + tag + " }\n" +
+			"  - { name: SITE_REGISTRY/forever-worldserver, newName: r/forever-worldserver, newTag: " + tag + " }\n" +
 			"  - { name: mysql, newName: mysql, newTag: \"8.4\" }\n"
 	}
 	write(t, filepath.Join(site, "gitops/apps/g-ptr-normal/kustomization.yaml"), overlay("v0.1.46"))
@@ -34,11 +34,12 @@ func TestStaleVersions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(lines) != 2 {
-		t.Fatalf("want 2 lines (g-ptr's world server and bot bridge), got %d: %q", len(lines), lines)
+	if len(lines) != 1 {
+		t.Fatalf("want 1 line (g-ptr's world server), got %d: %q", len(lines), lines)
 	}
 	for _, l := range lines {
-		if !strings.HasPrefix(l, "realms/g-ptr/normal/versions.env: ") || !strings.Contains(l, "v0.1.44-rc.7") ||
+		if !strings.HasPrefix(l, "realms/g-ptr/normal/versions.env: WORLDSERVER_TAG=") ||
+			!strings.Contains(l, "v0.1.44-rc.7") ||
 			!strings.Contains(l, "Kargo deployed v0.1.46") {
 			t.Errorf("unexpected line: %s", l)
 		}

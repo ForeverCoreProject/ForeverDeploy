@@ -265,7 +265,7 @@ func realmFile(group string, r Realm, f Flavor, realmsDir, out, root string) str
 	if !f.CentralLogin {
 		images = `images:
   # flavor ` + flavor + `'s server image (SERVER_IMAGE in flavors/` + flavor + `/versions.env)
-  - { name: SITE_REGISTRY/forever-trinitycore, newName: SITE_REGISTRY/` + f.Image + ` }
+  - { name: SITE_REGISTRY/forever-worldserver, newName: SITE_REGISTRY/` + f.Image + ` }
 `
 	}
 	return Header + `# Realm ` + group + `/` + ruleset + `: "` + r.Settings["REALM_NAME"] + `", realm ` + r.Settings["REALM_ID"] +

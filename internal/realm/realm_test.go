@@ -52,7 +52,7 @@ func setUp(t *testing.T) *fixture {
 	f.write("versions.env", "MYSQL_TAG=8.4\n")
 	f.write("flavors/forever/deploy.env",
 		"LOGIN=central\nLOGIN_SERVER=bnetserver\nLOGIN_PORT=1119\nLOGIN_REST_PORT=8081\nDATA_PREFIX=data\nBOTS=1\n")
-	f.write("flavors/forever/versions.env", "SERVER_IMAGE=forever-trinitycore\n")
+	f.write("flavors/forever/versions.env", "SERVER_IMAGE=forever-worldserver\n")
 	f.write(".gitignore", "build/\n")
 	f.git(f.root, "init", "-q")
 	f.git(f.root, "add", "-A")

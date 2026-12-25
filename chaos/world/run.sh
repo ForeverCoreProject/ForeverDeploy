@@ -14,7 +14,7 @@ plugins=${CHAOS_LAB_PLUGINS:-$repos/chaos-lab/bin/plugins}
 realms=${REALMS_DIR:-$deploy/realms}
 realm=${REALM:-$(sed -n 's/^SITE_LIVE_GROUP=//p' "$deploy/site.defaults.env")/normal}
 tag=$(sed -n 's/^WORLDSERVER_TAG=//p' "$realms/$realm/versions.env")
-image=${SERVER_IMAGE:-forever-trinitycore:$tag}
+image=${SERVER_IMAGE:-forever-worldserver:$tag}
 data=${GAME_DATA:-$deploy/build/game-data}
 [ $# -gt 0 ] || { echo "usage: chaos/world/run.sh <outage> [<outage> ...]" >&2; exit 2; }
 for tool in chaos-lab kind-compose kind-compose-provider kind docker; do

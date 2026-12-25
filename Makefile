@@ -33,7 +33,8 @@
 #   make app             Forever Control (app/): realms, deploys and accounts in a window, for server administrators
 #   make local-up        everything (login, live, PTR) on an EKS-shaped kind cluster on this machine (local/kind-aws.yml)
 #                        KC_PROJECT=ltr: the LTR there instead, beside a remote deployment; LOCAL_SERVER_TAG=<tag>:
-#                        try a server build. This is how to test a change before it is released.
+#                        try a world server build (LOCAL_BNETSERVER_TAG=<tag>: a login server build). This is how to
+#                        test a change before it is released.
 
 SHELL        := /bin/bash
 .SHELLFLAGS  := -eu -o pipefail -c
@@ -86,7 +87,7 @@ NO_TOKENS    := { o=$$(cat); if printf '%s' "$$o" | grep -qo 'SITE_[A-Z_]*'; the
                   echo "site.env is missing: $$(printf '%s' "$$o" | grep -o 'SITE_[A-Z_]*' | sort -u | tr '\n' ' ')" >&2; exit 1; fi; \
                   printf '%s\n' "$$o"; }
 KUSTOMIZE    = kubectl kustomize --load-restrictor LoadRestrictionsNone
-# SERVER_TAG=<tag>: every world server and bnetserver image at that tag instead of versions.env's, to try a build on
+# SERVER_TAG=<tag>: every world server image (forever-worldserver) at that tag instead of versions.env's, to try a build on
 # this machine's kind cluster (CONTEXT=kind-forever only: what runs live is what versions.env says)
 SERVER_TAG   ?=
 ifneq ($(SERVER_TAG),)
@@ -103,7 +104,7 @@ ifneq ($(filter $(KUSTOMIZE_GOALS),$(MAKECMDGOALS)),)
 $(warning deprecated: $(filter $(KUSTOMIZE_GOALS),$(MAKECMDGOALS)) with CONTEXT=kind-forever (the kustomize objects on this machine). Run the LTR through kind-compose instead: make local-up KC_PROJECT=ltr$(if $(SERVER_TAG), LOCAL_SERVER_TAG=$(SERVER_TAG)) (README, "The LTR"))
 endif
 endif
-RENDER       = render_() { $(KUSTOMIZE) "$$1" | $(SUBST) | $(NO_TOKENS) $(if $(SERVER_TAG),| sed -E 's\#(/forever-trinitycore):[^ "]+\#\1:$(SERVER_TAG)\#'); }; render_
+RENDER       = render_() { $(KUSTOMIZE) "$$1" | $(SUBST) | $(NO_TOKENS) $(if $(SERVER_TAG),| sed -E 's\#(/forever-worldserver):[^ "]+\#\1:$(SERVER_TAG)\#'); }; render_
 KUBECTL      := kubectl --context $(CONTEXT) -n $(NAMESPACE)
 # the old namespace, where the live bot-chat and world server are until the realms move
 OLD_KUBECTL  := kubectl --context $(CONTEXT) -n forever
@@ -494,12 +495,14 @@ KC_RUNNING  = $(foreach r,$(KC_REALMS),$(if $(or $(filter $(SITE_LIVE_GROUP)/%,$
 # make local-up of a realm-group project also brings up the bots' project (LOCAL_MODEL=0 leaves it out), whose local-gpu
 # profile serves the model on this Mac's GPU (llama-gpu, compose/bots.yml)
 LOCAL_MODEL ?= 1
-# LOCAL_SERVER_TAG=<tag>: every world server and the login of a local project on that server image (one in docker, e.g.
-# a branch's build) instead of the pinned release
+# LOCAL_SERVER_TAG=<tag>: every world server of a local project on that world server image (forever-worldserver; one in
+# docker, e.g. a branch's build) instead of the pinned release. The login keeps its own pinned release (BNETSERVER_TAG,
+# forever-bnetserver) unless LOCAL_BNETSERVER_TAG=<tag> names another.
 LOCAL_SERVER_TAG ?=
-ifneq ($(LOCAL_SERVER_TAG),)
+LOCAL_BNETSERVER_TAG ?=
+ifneq ($(LOCAL_SERVER_TAG)$(LOCAL_BNETSERVER_TAG),)
 ifneq ($(KC_TARGET),local)
-$(error LOCAL_SERVER_TAG is for the local target only; remote versions come from versions.env)
+$(error LOCAL_SERVER_TAG and LOCAL_BNETSERVER_TAG are for the local target only; remote versions come from versions.env)
 endif
 endif
 # Interpolation (images, the model, the password): the shared versions, your site (with this machine's addresses over it
@@ -550,7 +553,7 @@ kc-render: kind-compose-version build/site.sed build/realms
 	  $(foreach g,$(SITE_LIVE_GROUP) $(SITE_PTR_GROUP) $(SITE_LTR_GROUP),\
 	    echo "$$(echo '$(patsubst $(KC_PREFIX)%,%,$(g))' | tr 'a-z-' 'A-Z_')_NAMESPACE=$(call kc_ns_of,$(g))";) \
 	  echo "KC_REALM_IDS=$$(for r in $(KC_RUNNING); do sed -n 's/^REALM_ID=//p' $(REALMS_DIR)/$$r/realm.env; done | paste -sd, -)"; \
-	  $(if $(LOCAL_SERVER_TAG),echo "BNETSERVER_TAG=$(LOCAL_SERVER_TAG)";) } > build/env/realm-tags.env
+	  $(if $(LOCAL_BNETSERVER_TAG),echo "BNETSERVER_TAG=$(LOCAL_BNETSERVER_TAG)";) } > build/env/realm-tags.env
 	@echo "$(KC_NAME) on $(KC_TARGET) ($(KC_NS)): $(or $(strip $(KC_RUNNING)),$(KC_FILE))" >&2
 
 # the piece fully resolved, as docker compose reads it (changes nothing)
@@ -578,7 +581,8 @@ endif
 #                                  accounts. Then, for a whole realm project, the bots' model.
 #                                  The PTR and the LTR run normal alone; PTR_RULESETS="normal pvp rp" (or
 #                                  LTR_RULESETS=...) adds their other realms, for testing more than one realm.
-#                                  LOCAL_SERVER_TAG=<tag>, LOCAL_WEB_TAG=<tag>: another server or website image;
+#                                  LOCAL_SERVER_TAG=<tag>, LOCAL_BNETSERVER_TAG=<tag>, LOCAL_WEB_TAG=<tag>: another
+#                                  world server, login server or website image;
 #                                  LOCAL_MODEL=0: without the bots' model. The two realm projects publish the same ports
 #                                  on 127.0.0.1 and share the RDS stand-in's databases: run one at a time.
 #   make local-down                the project's pieces (PIECE: one); the cluster, its databases and data stay
@@ -699,9 +703,9 @@ ifneq ($(KC_PIECE),)
 # which docker's containerd image store refuses for an image whose layers a pull found already on disk (#60), and it
 # costs a multi-GB pull. The stand-in listens on 127.0.0.1 at the ecr: section's port (kind-aws's default 5001); an
 # image already there is not copied again. With any other (public) registry, GHCR's, the nodes pull from it directly:
-# an image there needs nothing. Either way, one only in docker (a branch's build, LOCAL_SERVER_TAG / LOCAL_WEB_TAG) is
-# `kind-aws push`ed (ECR) or `kind-aws load`ed into every node from there, and one in neither stops here. A login
-# also needs the website's image; the bots' piece has none of the registry's.
+# an image there needs nothing. Either way, one only in docker (a branch's build, LOCAL_SERVER_TAG, LOCAL_BNETSERVER_TAG,
+# LOCAL_WEB_TAG) is `kind-aws push`ed (ECR) or `kind-aws load`ed into every node from there, and one in neither stops
+# here. A login also needs the website's image; the bots' piece has none of the registry's.
 local-images: kind-compose-version kc-render build/kind-aws.yml
 	@imgs=$$( { $(KC_DOCKER) config --images; $(if $(KC_LOGIN),$(LOCAL_WEB_IMAGE);) } | grep '^$(SITE_REGISTRY)/' | sort -u || true); \
 	[ -n "$$imgs" ] || [ -n "$(KC_BOTS)" ] || { echo "no $(SITE_REGISTRY) images in the compose files" >&2; exit 1; }; \

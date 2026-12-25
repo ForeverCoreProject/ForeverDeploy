@@ -17,8 +17,10 @@ var (
 	anyTag   = regexp.MustCompile(`^v\d+\.\d+\.\d+(-rc\.\d+)?$`)
 )
 
-// TestServerDefaultsInStep: the example realms and the forever flavor's login server start where versions.env says a
-// site starts, live at LIVE_SERVER_TAG (a final release) and a test group (-ptr) at PTR_SERVER_TAG.
+// TestServerDefaultsInStep: the example realms' world servers start where versions.env says a site starts, live at
+// LIVE_SERVER_TAG (a final release) and a test group (-ptr) at PTR_SERVER_TAG. The forever flavor's login server
+// (BNETSERVER_TAG, ForeverBnetServer's) and a realm's bot bridge (BOT_BRIDGE_TAG, BotBridge's) have versions of their
+// own: a final release for the login, a release for the bridge, neither tied to the world server's.
 func TestServerDefaultsInStep(t *testing.T) {
 	r := root(t)
 	shared, err := repo.ReadEnv(filepath.Join(r, "versions.env"))
@@ -36,8 +38,8 @@ func TestServerDefaultsInStep(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := flavor["BNETSERVER_TAG"]; got != live {
-		t.Errorf("flavors/forever/versions.env BNETSERVER_TAG=%s, want LIVE_SERVER_TAG %s", got, live)
+	if got := flavor["BNETSERVER_TAG"]; !finalTag.MatchString(got) {
+		t.Errorf("flavors/forever/versions.env BNETSERVER_TAG=%q: want a final release, vX.Y.Z", got)
 	}
 	checked := 0
 	for _, env := range repo.Glob(filepath.Join(r, "realms", "*", "*", "realm.env")) {
@@ -57,10 +59,13 @@ func TestServerDefaultsInStep(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		for _, key := range []string{"WORLDSERVER_TAG", "WORLDSERVER_INIT_TAG", "BOT_BRIDGE_TAG"} {
+		for _, key := range []string{"WORLDSERVER_TAG", "WORLDSERVER_INIT_TAG"} {
 			if versions[key] != want {
 				t.Errorf("%s: %s=%s, want %s", filepath.Dir(env), key, versions[key], want)
 			}
+		}
+		if got := versions["BOT_BRIDGE_TAG"]; !anyTag.MatchString(got) {
+			t.Errorf("%s: BOT_BRIDGE_TAG=%q, want a release, vX.Y.Z or vX.Y.Z-rc.N", filepath.Dir(env), got)
 		}
 		checked++
 	}

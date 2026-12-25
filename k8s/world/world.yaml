@@ -39,7 +39,7 @@ spec:
                 matchExpressions: [{ key: forever.game/data, operator: In, values: ["true"] }]
       initContainers:
         - name: wait-for-data
-          image: SITE_REGISTRY/forever-trinitycore:from-versions-env
+          image: SITE_REGISTRY/forever-worldserver:from-versions-env
           command: ["sh", "-c", "until [ -f /opt/trinitycore/data/.forever-data-synced ]; do echo 'waiting for the game-data-sync Job'; sleep 10; done; echo \"game data synced $(cat /opt/trinitycore/data/.forever-data-synced)\""]
           volumeMounts:
             - { name: data, mountPath: /opt/trinitycore/data, readOnly: true }
@@ -48,7 +48,7 @@ spec:
             limits: { memory: 64Mi }
       containers:
         - name: worldserver
-          image: SITE_REGISTRY/forever-trinitycore:from-versions-env
+          image: SITE_REGISTRY/forever-worldserver:from-versions-env
           imagePullPolicy: IfNotPresent
           args: ["worldserver"]
           stdin: true

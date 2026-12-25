@@ -88,7 +88,8 @@ services:
       - bridge:/bridge
 
   bnetserver:
-    image: ${SITE_REGISTRY}/${SERVER_IMAGE}:${BNETSERVER_TAG}
+    # the flavor's login image (LOGIN_IMAGE; an upstream flavor's SERVER_IMAGE runs both)
+    image: ${SITE_REGISTRY}/${LOGIN_IMAGE:-${SERVER_IMAGE}}:${BNETSERVER_TAG}
     command: ["bnetserver"]
     networks: [forever]
     restart: unless-stopped
