@@ -9,12 +9,11 @@ which keeps the accounts and characters outside the cluster with point-in-time r
 
 | File | What it creates |
 |---|---|
-| `main.tf` | VPC (2 AZs, public + private subnets, one NAT gateway); EKS (managed node group, AL2023 arm64); add-ons VPC CNI, kube-proxy, CoreDNS, EKS Pod Identity agent, EBS CSI driver (Pod Identity role); the AWS Load Balancer Controller (Helm, Pod Identity role); StorageClasses `gp3` (default) and `gp3-mysql` (Retain, backup tag) |
+| `main.tf` | VPC (2 AZs, public + private subnets, one NAT gateway); EKS (managed node group, AL2023 arm64); add-ons VPC CNI, kube-proxy, CoreDNS, EKS Pod Identity agent, EBS CSI driver (Pod Identity role); the AWS Load Balancer Controller (Helm, Pod Identity role); StorageClass `gp3` (default) |
 | `ecr.tf` | ECR repositories `forever-trinitycore`, `forever-bot-bridge`, `forever-web`: scan on push, keep the last 15 tagged images, untagged ones 7 days |
 | `data.tf` | Private S3 bucket for the game data (public access blocked, SSE-S3, TLS only) and the read-only role that only each realm group's `game-data-sync` service account gets (Pod Identity) |
 | `dns.tf` | Two Elastic IPs for the game NLB; with `domain` + `hosted_zone_id`: `game.<domain>` → the EIPs, an ACM certificate for `<domain>` and `www.<domain>`, and (with `website_alb_ready`) `<domain>`/`www` → the website's ALB |
 | `github.tf` | The GitHub Actions OIDC provider and a role that can only push to the three ECR repositories, from a branch of the repositories in `github_repositories`. The site lists them (its `terraform.tfvars`, with each one's `github_oidc_subjects` prefix); with none listed, neither is created |
-| `backup.tf` | Data Lifecycle Manager: a daily snapshot of the in-cluster MySQL volume, 7 kept |
 | `rds.tf` | With `enable_rds`: MySQL 8.4 on RDS in the private subnets, reachable on 3306 from the nodes only; gp3 with storage autoscaling, automated backups (`db_backup_retention_days`, point-in-time restore), deletion protection and a final snapshot. The master password comes only from `TF_VAR_db_master_password` |
 | `downloads.tf` | With `enable_launcher_downloads`: a private S3 bucket for the launcher builds, served over HTTPS by CloudFront (origin access control) at `https://<launcher_downloads_domain>/launchers/<file>`, no public bucket or domain needed |
 
@@ -113,8 +112,8 @@ built-in lines.
 | NLB (game) | $0.0225/h + NLCU | ~$17-20 |
 | ALB (website) | $0.0225/h + LCU | ~$18-22 |
 | Public IPv4: 2 game EIPs, the NAT's, the ALB's 2 | 5 × $0.005/h | $18.25 |
-| EBS gp3: node disks 2 × 40 GB, MySQL 20 GB, game data 20 GB | $0.08/GB | $9.60 |
-| MySQL snapshots (incremental), S3 data (~2 GB), ECR images | | ~$2-4 |
+| EBS gp3: node disks 2 × 40 GB, game data 20 GB | $0.08/GB | $8.00 |
+| S3 data (~2 GB), ECR images | | ~$2-4 |
 | CloudWatch (control plane audit log), KMS key for Secrets | | ~$2-3 |
 | Route 53 hosted zone (if you add one for this) | $0.50 | $0.50 |
 | **Total** | | **~$270-290** + data transfer out |
@@ -137,9 +136,7 @@ control plane and the NAT gateway are the fixed floor (~$106).
    the destroy itself takes a final snapshot (`<name>-mysql-final`); deletion protection is lifted by step 3.
 3. `allow_destroy_with_data = true` in `terraform.tfvars`, `terraform apply` (lets terraform empty the data bucket
    and the ECR repositories), then `terraform destroy`.
-4. Left behind on purpose, still billed until you delete them: the retained MySQL EBS volume (`forever-backup=daily`,
-   ~$1.60/month) and its DLM snapshots (deleting the DLM policy does not delete them). With `domain` set, the
-   hosted zone stays (it is yours, not terraform's).
+4. Left behind on purpose: with `domain` set, the hosted zone stays (it is yours, not terraform's).
 
 After the destroy nothing in this configuration costs anything. The Elastic IPs are released, so a rebuilt cluster
 gets new addresses: update `game.<domain>` (terraform does) or rebuild the launcher if it was built with an IP.

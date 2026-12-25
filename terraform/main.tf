@@ -205,7 +205,7 @@ resource "helm_release" "aws_load_balancer_controller" {
 }
 
 ################################################################################
-# Storage classes (EBS CSI): gp3 by default, and a retained, snapshot-tagged one for MySQL
+# Storage class (EBS CSI): gp3, the default
 ################################################################################
 
 resource "kubernetes_storage_class_v1" "gp3" {
@@ -224,28 +224,6 @@ resource "kubernetes_storage_class_v1" "gp3" {
   parameters = {
     type      = "gp3"
     encrypted = "true"
-  }
-
-  depends_on = [module.eks]
-}
-
-# The MySQL volume: kept when its claim is deleted (Retain), and tagged so the DLM policy (backup.tf) snapshots it daily
-resource "kubernetes_storage_class_v1" "gp3_mysql" {
-  metadata {
-    name = "gp3-mysql"
-  }
-
-  storage_provisioner    = "ebs.csi.aws.com"
-  reclaim_policy         = "Retain"
-  volume_binding_mode    = "WaitForFirstConsumer"
-  allow_volume_expansion = true
-
-  parameters = {
-    type                        = "gp3"
-    encrypted                   = "true"
-    tagSpecification_1          = "${local.backup_tag_key}=${local.backup_tag_value}"
-    tagSpecification_2          = "Cluster=${local.name}"
-    "csi.storage.k8s.io/fstype" = "ext4"
   }
 
   depends_on = [module.eks]

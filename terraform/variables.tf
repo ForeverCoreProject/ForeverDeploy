@@ -171,12 +171,6 @@ variable "db_backup_retention_days" {
   default     = 7
 }
 
-variable "mysql_snapshot_retention" {
-  description = "Daily EBS snapshots of the MySQL volume to keep (Data Lifecycle Manager)."
-  type        = number
-  default     = 7
-}
-
 variable "allow_destroy_with_data" {
   description = "Let terraform destroy delete a non-empty data bucket and ECR repositories with images in them. Leave false until you mean to tear everything down."
   type        = bool

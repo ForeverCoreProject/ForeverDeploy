@@ -14,7 +14,7 @@ nodeGroups:
     gpus: 1
 
 # terraform/main.tf storage classes (EBS CSI)
-storageClasses: [gp3, gp3-mysql]
+storageClasses: [gp3]
 
 # the AWS Load Balancer Controller's NLB class (compose/kind-compose.yml publish:); ports land on this machine
 loadBalancer:
