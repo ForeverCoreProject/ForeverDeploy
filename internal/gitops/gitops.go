@@ -543,6 +543,9 @@ const (
 	// warehouseRC is PTR's warehouse; live's is "server", which made every freight before PTR ran rcs.
 	warehouseLive = "server"
 	warehouseRC   = "server-rc"
+	// rcFloor is the first release candidate PTR may take: ForeverCore's rcs before 0.1.47 (v0.1.44-rc.*) predate
+	// rc-on-PTR, and its 0.1.45 and 0.1.46 were finals, so an older rc on GHCR would be a downgrade.
+	rcFloor = ">=0.1.47-0"
 )
 
 // Kargo is the Kargo project, its warehouses and its stages: live takes final versions from warehouse "server" and,
@@ -573,7 +576,7 @@ func Kargo(stages Stages, repoURL, registry string) ([]any, error) {
 		// -0: a constraint with a prerelease takes release candidates
 		out = append(
 			out,
-			warehouse(warehouseRC, ">=0.1.0-0", rcTags),
+			warehouse(warehouseRC, rcFloor, rcTags),
 			value.NewMap("apiVersion", "kargo.akuity.io/v1alpha1", "kind", "ProjectConfig",
 				"metadata", value.NewMap("name", Project, "namespace", Project),
 				"spec", value.NewMap("promotionPolicies", []any{value.NewMap(
