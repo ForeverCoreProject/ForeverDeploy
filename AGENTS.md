@@ -49,7 +49,7 @@ README.md has the layout and the everyday commands; this file is the rules for c
 
 | Component | Built by | Pinned here |
 |---|---|---|
-| world server, bnetserver, bot-bridge images | ForeverCoreProject/ForeverCore (release tags, `images.yml`) | the site's `realms/*/*/versions.env`, `flavors/*/versions.env` |
+| world server, bnetserver, bot-bridge images | ForeverCoreProject/ForeverCore (release tags, `images.yml`) | the site's `realms/*/*/versions.env`, `flavors/*/versions.env`; where a site starts: `LIVE_SERVER_TAG` / `PTR_SERVER_TAG` in `versions.env` (the example realm and the forever bnetserver equal `LIVE_SERVER_TAG`, `TestServerDefaultsInStep`) |
 | an upstream flavor's image (`trinitycore-<flavor>`: world server, its bnetserver or authserver) | ForeverCoreProject/ForeverCore (`docker/upstream/`, workflow "Upstream images", TrinityCore at the commit `docker/upstream/flavors/<flavor>.env` pins) | `flavors/<flavor>/versions.env` and its realms' `versions.env` |
 | website image | ForeverCoreProject/ForeverLauncher (`web-image.yml`, `forever-web:vX.Y.Z` on each release) | `WEB_TAG`, and the `k8s/web` remote ref (move together, both `vX.Y.Z`) |
 | desktop launcher | ForeverCoreProject/ForeverLauncher (release-please) | `LAUNCHER_TAG` (a site's `SITE_LAUNCHER_REPO` / `SITE_LAUNCHER_TAG` override it) |
