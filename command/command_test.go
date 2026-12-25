@@ -30,6 +30,7 @@ var optionsOf = map[string]any{
 	cmdRealmRetire:   RealmClusterOptions{},
 	cmdAuthenticator: AuthenticatorOptions{},
 	cmdCompose:       ComposeOptions{},
+	cmdCerts:         CertsOptions{},
 }
 
 func command(t *testing.T, name string) cli.Command {

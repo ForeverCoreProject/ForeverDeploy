@@ -15,3 +15,5 @@ secrets.env
 /compose/ltr.yml
 # kind-compose init and update hold this while they write kind-compose.lock
 /kind-compose.lock.lock
+# a site kept in this folder (SITE_DIR=.): its certificates and keys
+/certs/

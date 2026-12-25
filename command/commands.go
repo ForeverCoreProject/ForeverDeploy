@@ -32,6 +32,7 @@ const (
 	cmdRealmRetire   = "realm retire"
 	cmdAuthenticator = "authenticator"
 	cmdCompose       = "compose"
+	cmdCerts         = "certs"
 )
 
 // Commands returns every command by name.
@@ -52,6 +53,7 @@ func Commands(meta Meta) map[string]cli.CommandFactory {
 		cmdRealmRetire:   func() (cli.Command, error) { return &RealmRetireCommand{Meta: m()}, nil },
 		cmdAuthenticator: func() (cli.Command, error) { return &AuthenticatorCommand{Meta: m()}, nil },
 		cmdCompose:       func() (cli.Command, error) { return &ComposeCommand{Meta: m()}, nil },
+		cmdCerts:         func() (cli.Command, error) { return &CertsCommand{Meta: m()}, nil },
 	}
 }
 
