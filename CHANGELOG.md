@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.4.0](https://github.com/ForeverCoreProject/ForeverDeploy/compare/v0.3.0...v0.4.0) (2026-12-25)
+
+
+### ⚠ BREAKING CHANGES
+
+* sites must run forever-worldserver and forever-bnetserver. The next `make gitops` moves the login to BNETSERVER_TAG and every bot bridge to its realm's BOT_BRIDGE_TAG, and the login's Argo CD application loses its Kargo stage.
+
+### Added
+
+* the world server, login server and bot bridge as images with their own versions ([#116](https://github.com/ForeverCoreProject/ForeverDeploy/issues/116)) ([b459ea2](https://github.com/ForeverCoreProject/ForeverDeploy/commit/b459ea2f7c09e21d2f3e0f57b8725d677d391a0d))
+
 ## [0.3.0](https://github.com/ForeverCoreProject/ForeverDeploy/compare/v0.2.1...v0.3.0) (2026-12-25)
 
 
