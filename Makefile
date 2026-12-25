@@ -17,10 +17,9 @@
 #   make web-apply
 #   make login-diff      the central login's shared parts (k8s/login: the way in for realms outside the cluster)
 #   make login-apply
-#   make bots-diff       the bots' chat model, shared by every realm (k8s/bots, namespace bots)
+#   make bots-diff       the bots' chat model, shared by every realm (k8s/bots, namespace SITE_BOTS_NAMESPACE)
 #   make bots-apply
 #   make bots-jobs       re-run bot-chat-pull (downloads the model)
-#   make bots-move       one time: bot-chat from the forever namespace to bots
 #   make versions        every pinned version in one table
 #   make tf-plan         terraform (AWS_PROFILE is set for you)
 #   make compose-config  the realm as compose services, fully resolved
@@ -98,7 +97,7 @@ endif
 # Deprecated: the kustomize targets on this machine's kind cluster. The LTR runs through kind-compose
 # (`make local-up KC_PROJECT=ltr LOCAL_SERVER_TAG=<tag>`; README, "The LTR"); these still work until they are removed.
 KUSTOMIZE_GOALS := render diff apply realm-diff realm-apply realm-jobs realm-pull secrets-copy web-diff web-apply \
-                   login-diff login-apply bots-diff bots-apply bots-jobs bots-move web-origin-secret authenticator
+                   login-diff login-apply bots-diff bots-apply bots-jobs web-origin-secret authenticator
 ifeq ($(CONTEXT)-$(MAKELEVEL),kind-forever-0)
 ifneq ($(filter $(KUSTOMIZE_GOALS),$(MAKECMDGOALS)),)
 $(warning deprecated: $(filter $(KUSTOMIZE_GOALS),$(MAKECMDGOALS)) with CONTEXT=kind-forever (the kustomize objects on this machine). Run the LTR through kind-compose instead: make local-up KC_PROJECT=ltr$(if $(SERVER_TAG), LOCAL_SERVER_TAG=$(SERVER_TAG)) (README, "The LTR"))
@@ -183,7 +182,7 @@ site-env: build/site.sed
 	  $(SUBST) $$s > build/env/$$(echo $$f | tr / _); done
 
 .PHONY: help render diff apply realm-diff realm-apply realm-jobs realm-pull secrets-copy certs certs-secret data-upload web-diff web-apply versions \
-        tf-init tf-plan tf-apply compose-config compose-up compose-down kc-dry-run login-diff login-apply bots-diff bots-apply bots-jobs bots-move
+        tf-init tf-plan tf-apply compose-config compose-up compose-down kc-dry-run login-diff login-apply bots-diff bots-apply bots-jobs
 
 help:
 	@sed -n 's/^#   //p' Makefile
@@ -356,35 +355,17 @@ authenticator:
 # --- the bots' chat model -------------------------------------------------------------------------------------------
 # bot-chat in its own namespace, shared by every realm (k8s/bots, with the live group's first realm's model:
 # $(BASES)/bots). Applying it restarts no realm.
-BOTS_KUBECTL := kubectl --context $(CONTEXT) -n bots
+BOTS_KUBECTL := kubectl --context $(CONTEXT) -n $(SITE_BOTS_NAMESPACE)
 bots-diff: realms build/site.sed
 	@echo "== bots"
-	@if kubectl --context $(CONTEXT) get namespace bots >/dev/null 2>&1; then \
+	@if kubectl --context $(CONTEXT) get namespace $(SITE_BOTS_NAMESPACE) >/dev/null 2>&1; then \
 	  $(RENDER) $(BASES)/bots | $(NO_JOBS) | $(BOTS_KUBECTL) diff -f - || [ $$? -eq 1 ]; \
-	else echo "namespace bots does not exist yet; an apply creates all of:"; \
+	else echo "namespace $(SITE_BOTS_NAMESPACE) does not exist yet; an apply creates all of:"; \
 	  $(RENDER) $(BASES)/bots | $(NO_JOBS) | yq '"  " + .kind + " " + .metadata.name' | grep -v '^---$$'; fi
 
 bots-apply: realms build/site.sed
 	@[ -n "$${CONFIRMED:-}" ] || { $(MAKE) --no-print-directory bots-diff; read -r -p "Apply the bots' chat model? [y/N] " a; [ "$$a" = y ]; }
 	@$(RENDER) $(BASES)/bots | $(NO_JOBS) | $(BOTS_KUBECTL) apply -f -
-
-# One-time move of bot-chat from the forever namespace to bots (README, "The bots' namespace"). The GPU node has one
-# GPU, so the old Ollama stops first; the bots fall back to their built-in lines until the new one has the model
-# (a few minutes: the model is downloaded again). No world server restarts. Then the old one's Job and volume go.
-bots-move: realms build/site.sed
-	@$(MAKE) --no-print-directory bots-diff
-	@read -r -p "Move bot-chat from forever to bots on $(CONTEXT)? [y/N] " a; [ "$$a" = y ]
-	$(OLD_KUBECTL) scale deployment bot-chat --replicas=0
-	$(MAKE) --no-print-directory bots-apply CONFIRMED=1
-	$(BOTS_KUBECTL) rollout status deployment bot-chat --timeout=15m
-	$(MAKE) --no-print-directory bots-jobs
-	$(BOTS_KUBECTL) wait --for=condition=complete job/bot-chat-pull --timeout=30m
-	@# a Service cannot change from ClusterIP to ExternalName in place
-	$(OLD_KUBECTL) delete service bot-chat
-	$(RENDER) $(BASES)/login | yq 'select(.kind == "Service" and .metadata.name == "bot-chat") | .metadata.namespace = "forever"' | $(OLD_KUBECTL) apply -f -
-	$(OLD_KUBECTL) delete deployment bot-chat --ignore-not-found
-	$(OLD_KUBECTL) delete job bot-chat-pull --ignore-not-found
-	$(OLD_KUBECTL) delete pvc bot-chat-models --ignore-not-found
 
 bots-jobs: realms build/site.sed
 	@mkdir -p build
@@ -437,8 +418,8 @@ compose-down: site-env build/realms
 #                        kind cluster, for when there is no remote deployment.
 #   KC_PROJECT=ltr       the LTR group (SITE_LTR_GROUP) and its own login (SITE_LTR_GROUP-login) on this machine's kind
 #                        cluster, beside a remote deployment. Local only.
-#   KC_PROJECT=bots      compose/bots.yml: the bots' model (bot-chat, llama-gpu, model-pull) in the bots namespace of this
-#                        machine's kind cluster, which every realm group's bot-bridge reaches. Local only.
+#   KC_PROJECT=bots      compose/bots.yml: the bots' model (bot-chat, llama-gpu, model-pull) in the bots' namespace
+#                        (SITE_BOTS_NAMESPACE) of this machine's kind cluster, which every realm group's bot-bridge reaches. Local only.
 # PIECE=<piece>: one piece of the project instead of all of them: login, or a group's key (its name less KC_PREFIX:
 # live, ptr; the LTR's ltr). Every kc-* and local-* target takes it: make local-up KC_PROJECT=ltr PIECE=login.
 # kc-render writes the pieces' compose files from the realm list (`forever compose`, compose/project-*.yml; not
@@ -479,9 +460,9 @@ KC_FILE     = $(if $(KC_BOTS),bots.yml,project-$(KC_FILE_ID).yml)
 # a group's piece runs shared.yml (its game data) before its own file
 KC_FILES    = $(if $(KC_GROUP),shared.yml) $(KC_FILE)
 KC_NAME     = $(if $(KC_BOTS),forever-bots,$(if $(KC_LOGIN),$(if $(filter ltr,$(KC_PROJECT)),$(SITE_LTR_GROUP)-login,$(SITE_LOGIN_NAMESPACE)),$(KC_GROUP)))
-# its namespace: on this machine the piece's own name (bots for the bots), as on EKS; on eks, beside the kustomize
+# its namespace: on this machine the piece's own name (SITE_BOTS_NAMESPACE for the bots), as on EKS; on eks, beside the kustomize
 # objects, forever-compose-<piece>
-KC_NS       = $(if $(filter eks,$(KC_TARGET)),forever-compose-$(KC_FILE_ID),$(if $(KC_BOTS),bots,$(KC_NAME)))
+KC_NS       = $(if $(filter eks,$(KC_TARGET)),forever-compose-$(KC_FILE_ID),$(if $(KC_BOTS),$(SITE_BOTS_NAMESPACE),$(KC_NAME)))
 # a group's namespace on the target (its key's <KEY>_NAMESPACE, build/env/realm-tags.env, which wait-auth reaches)
 kc_ns_of    = $(if $(filter eks,$(KC_TARGET)),forever-compose-$(patsubst $(KC_PREFIX)%,%,$(1)),$(1))
 KC_GROUPS   = $(if $(KC_LOGIN),$(KC_PROJECT_GROUPS),$(KC_GROUP))
@@ -548,7 +529,7 @@ kc-render: kind-compose-version build/site.sed build/realms
 	@mkdir -p build/env
 	@$(if $(KC_BOTS),$(SUBST) compose/kind-compose.bots.yml,$(SUBST) compose/kind-compose.yml) | $(NO_TOKENS) | \
 	  yq '.compose = [] | .name = "$(KC_NAME)"' $(foreach f,$(KC_FILES),| yq '.compose += ["../compose/$(f)"]') | \
-	  yq '(.targets.local.namespace) = "$(if $(KC_BOTS),bots,$(KC_NAME))"' | \
+	  yq '(.targets.local.namespace) = "$(if $(KC_BOTS),$(SITE_BOTS_NAMESPACE),$(KC_NAME))"' | \
 	  yq 'with(select(.targets.eks); .targets.eks.namespace = "forever-compose-$(KC_FILE_ID)" | \
 	    .targets.eks.publish.annotations["service.beta.kubernetes.io/aws-load-balancer-name"] = "forever-compose-$(KC_FILE_ID)")' \
 	  > build/$(KC_CONFIG)

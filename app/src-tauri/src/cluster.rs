@@ -52,8 +52,8 @@ pub fn pin(workloads: &mut [Workload], realms: &[Realm], repo: &std::path::Path)
 }
 
 /// What a workload is, by where it runs: a realm group's namespace (one of the site's groups, or a known realm's) holds
-/// world servers, the login's namespace (SITE_LOGIN_NAMESPACE) the login and the website. "forever" is the namespace
-/// of before the realm groups.
+/// world servers, the login's namespace (SITE_LOGIN_NAMESPACE) the login and the website, the bots' (SITE_BOTS_NAMESPACE) bot-chat.
+/// "forever" is the namespace of before the realm groups, and "bots" the bots' namespace of before SITE_BOTS_NAMESPACE.
 fn role(namespace: &str, name: &str, names: &Names, realms: &[Realm]) -> Option<&'static str> {
     let realm_group = names.groups.iter().any(|g| g == namespace) || realms.iter().any(|r| r.namespace == namespace && r.namespace != "forever");
     let login = namespace == "forever" || (!names.login.is_empty() && namespace == names.login);
@@ -62,7 +62,7 @@ fn role(namespace: &str, name: &str, names: &Names, realms: &[Realm]) -> Option<
         (_, n) if realm_group && n.starts_with("world-") => Some("world"),
         (_, "bnetserver") if login => Some("login"),
         (_, "web") if login => Some("website"),
-        ("forever" | "bots", "bot-chat") => Some("bots"),
+        (ns, "bot-chat") if ns == "forever" || ns == "bots" || (!names.bots.is_empty() && ns == names.bots) => Some("bots"),
         _ => None,
     }
 }
@@ -212,27 +212,27 @@ pub mod tests {
     /// any more is still read (a removed ruleset's server), and a namespace that is neither is not.
     #[test]
     fn a_namespace_per_realm_group() {
-        let names = Names { login: "acme-login".into(), groups: vec!["acme-live".into(), "acme-beta".into()] };
+        let names = Names { login: "acme-login".into(), groups: vec!["acme-live".into(), "acme-beta".into()], bots: "acme-bots".into() };
         let env = json!([{"name": "REALM_NAMESPACE", "value": "acme-live"}, {"name": "WORLD_WORKLOAD", "value": "world-normal"}]);
         let list = json!({"items": [
             deployment("acme-live", "world-pvp", 0, 0, json!([])), deployment("acme-live", "world-normal", 1, 1, json!([])),
             deployment("acme-beta", "world-old", 1, 1, json!([])), deployment("forever-compose", "world-live-normal", 1, 1, json!([])),
             deployment("acme-login", "web", 1, 1, env), deployment("acme-login", "bnetserver", 1, 1, json!([])),
-            deployment("wow-forever-login", "web", 1, 1, json!([])), deployment("bots", "bot-chat", 1, 1, json!([]))]});
+            deployment("wow-forever-login", "web", 1, 1, json!([])), deployment("acme-bots", "bot-chat", 1, 1, json!([]))]});
         let found = read(&list, &[realm("acme-live/normal", "Forever", "acme-live", "world-normal")], &names);
         assert_eq!(found.iter().map(|w| (w.title.as_str(), w.managed, w.state)).collect::<Vec<_>>(), [
             ("acme-beta/old", false, "running"), ("Forever", true, "running"), ("acme-live/pvp", false, "stopped"),
             ("Login server", false, "running"), ("Website", false, "running"), ("Bot chat", false, "running")]);
-        // a group only the realm list knows
+        // a group only the realm list knows; bot-chat outside the site's bots' namespace (and the old ones) is not read
         let other = read(&list, &[realm("acme-beta/old", "Old", "acme-beta", "world-old")], &Names::default());
-        assert_eq!(other.iter().map(|w| w.title.as_str()).collect::<Vec<_>>(), ["Old", "Bot chat"]);
+        assert_eq!(other.iter().map(|w| w.title.as_str()).collect::<Vec<_>>(), ["Old"]);
     }
 
     #[test]
     fn the_names_a_site_chooses() {
         let env = |pairs: &[(&str, &str)]| pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
-        let names = Names::of(env(&[("SITE_LOGIN_NAMESPACE", "l"), ("SITE_LIVE_GROUP", "a"), ("SITE_PTR_GROUP", ""), ("SITE_LTR_GROUP", "c")]));
-        assert_eq!(names, Names { login: "l".into(), groups: vec!["a".into(), "c".into()] });
+        let names = Names::of(env(&[("SITE_LOGIN_NAMESPACE", "l"), ("SITE_LIVE_GROUP", "a"), ("SITE_PTR_GROUP", ""), ("SITE_LTR_GROUP", "c"), ("SITE_BOTS_NAMESPACE", "b")]));
+        assert_eq!(names, Names { login: "l".into(), groups: vec!["a".into(), "c".into()], bots: "b".into() });
     }
 
     #[test]

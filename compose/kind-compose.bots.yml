@@ -1,10 +1,10 @@
 # kind-compose target for project "forever-bots" (bots.yml: the bots' model) on this machine's kind cluster, in the
-# bots namespace the realms' bot-bridge reaches (local/local.env). make local-up KC_PROJECT=bots brings it up alone;
+# bots' namespace (SITE_BOTS_NAMESPACE) the realms' bot-bridge reaches (local/local.env). make local-up KC_PROJECT=bots brings it up alone;
 # make local-up of a realm project brings it up too unless LOCAL_MODEL=0. On EKS the bots are k8s/bots (make bots-apply).
 name: forever-bots
 compose: [bots.yml]
 targets:
   local:
     context: kind-forever
-    namespace: bots
+    namespace: SITE_BOTS_NAMESPACE
     storageClass: gp3

@@ -561,13 +561,16 @@ diff). kind-compose is the one way to run the LTR. The remote cluster keeps its 
 ## The bots' namespace
 
 `bot-chat` (Ollama on the GPU node, the bots' chat model) serves every realm in the cluster from its own namespace,
-`bots` (`k8s/bots`; `make bots-diff`, `make bots-apply`, `make bots-jobs` to download the model again). A realm's
-bot-bridge asks it at `http://bot-chat.bots:11434/v1`; the `bot-chat` alias in the realm's namespace keeps the older
-`http://bot-chat:11434/v1` working. The website manages it for the launcher's Bots tab with `BOTS_NAMESPACE=bots`.
+`SITE_BOTS_NAMESPACE` (`wow-forever-bots` by default; `k8s/bots`; `make bots-diff`, `make bots-apply`, `make bots-jobs`
+to download the model again). A realm's bot-bridge asks it at `http://bot-chat.wow-forever-bots:11434/v1`
+(`BOT_BRIDGE_URL` in its `realm.env`, which names the namespace itself: change both together); the `bot-chat` alias in
+the login's namespace keeps the older `http://bot-chat:11434/v1` working. The website manages it for the launcher's
+Bots tab with `BOTS_NAMESPACE`, set to `SITE_BOTS_NAMESPACE`.
 
-Moving it there from the `forever` namespace is one command, `make bots-move`: the old one stops (the node has one
-GPU), the new one starts and downloads the model, then the alias replaces the old Service and the old Deployment, Job
-and volume are deleted. Bots use their built-in lines for those minutes; no world server restarts.
+Moving it to another namespace is a sync of the `bots` app: the new Deployment waits for the GPU until the old one is
+pruned (the node has one), and the model volume does not move, so run `make bots-jobs` to download the model again.
+Then sync `login` (the alias), `web` (`BOTS_NAMESPACE`) and the realms (`BOT_BRIDGE_URL`). Bots use their built-in
+lines until the model is back.
 
 ## Adding a realm
 
@@ -659,8 +662,8 @@ piece has its own game data (`shared.yml`: the volume and `game-data-sync`) and 
 (`local/kind-aws.yml`). On this machine the website runs in the login's namespace and manages the main group's first
 realm in that group's namespace (`make local-web` also grants the website's Role there).
 
-**The bots' model is its own project.** Every realm group's bot-bridge reaches it in the `bots` namespace
-(`bot-chat.bots`, or `llama-gpu.bots` on this machine, `local/local.env`), so it comes up, changes model and goes down
+**The bots' model is its own project.** Every realm group's bot-bridge reaches it in the bots' namespace,
+`SITE_BOTS_NAMESPACE` (`bot-chat.wow-forever-bots`, or `llama-gpu.wow-forever-bots` on this machine, `local/local.env`), so it comes up, changes model and goes down
 without touching a realm: `make local-up KC_PROJECT=bots`, `make local-down KC_PROJECT=bots`. `make local-up` of a
 realm-group project brings it up too, unless `LOCAL_MODEL=0`; `make local-down` of one leaves it running.
 `model-pull` puts `BOT_BRIDGE_MODEL` into bot-chat's store, and llama-gpu starts once it has.

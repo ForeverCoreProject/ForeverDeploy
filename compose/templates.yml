@@ -42,8 +42,8 @@ services:
       <<: *trinity-env
       SOAP_ENABLED: "1"   # for the website (account creation); port 7878 is never published, only exposed (below)
       PACKET_LOG: "0"
-      # bot-chat in the bots namespace, as on EKS (k8s/bots; locally the forever-bots project; local/local.env: llama-gpu)
-      BOT_BRIDGE_URL: ${BOT_BRIDGE_URL:-http://bot-chat.bots:11434/v1}
+      # bot-chat in the bots' namespace (SITE_BOTS_NAMESPACE), as on EKS (k8s/bots; locally the forever-bots project; local/local.env: llama-gpu)
+      BOT_BRIDGE_URL: ${BOT_BRIDGE_URL:-http://bot-chat.wow-forever-bots:11434/v1}
     # listening = the database updates are applied and the realm is in the list. The first start imports every
     # database, hence the many retries.
     healthcheck:
@@ -74,7 +74,7 @@ services:
     command:
       - /bridge
       - --url
-      - ${BOT_BRIDGE_URL:-http://bot-chat.bots:11434/v1}
+      - ${BOT_BRIDGE_URL:-http://bot-chat.wow-forever-bots:11434/v1}
       - --model
       - ${BOT_BRIDGE_MODEL:-gemma4:12b}
       - --keep-alive
