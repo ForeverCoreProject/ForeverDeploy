@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.4.1](https://github.com/ForeverCoreProject/ForeverDeploy/compare/v0.4.0...v0.4.1) (2026-12-26)
+
+
+### Fixed
+
+* **login:** the login server at forever-bnetserver v0.1.1 ([#119](https://github.com/ForeverCoreProject/ForeverDeploy/issues/119)) ([ff5321d](https://github.com/ForeverCoreProject/ForeverDeploy/commit/ff5321d6341bb65f5d2f6bc08329adba2aca8585))
+
 ## [0.4.0](https://github.com/ForeverCoreProject/ForeverDeploy/compare/v0.3.0...v0.4.0) (2026-12-25)
 
 
