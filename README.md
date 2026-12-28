@@ -19,7 +19,7 @@ the buckets and the AWS profile live in your own `site.env`, and the passwords i
 | `<realm list>/<group>/<ruleset>/realm.env` | One realm: `FLAVOR`, `REALM_ID`, `REALM_TYPE` (pve/pvp/rp/rppvp), name, address, database, bots (`BOT_*`) |
 | `<realm list>/<group>/<ruleset>/versions.env` | That realm's world server and bot-bridge builds |
 | `<realm list>/<group>/<ruleset>/overrides/worldserver.conf` | Every worldserver.conf setting for that realm: rates, PvP rules, bot tuning (`Playerbot.*`) |
-| `website/web.env` | The website's own settings: the patch-notes and launcher repositories, as site values (`SITE_PATCH_NOTES_REPO`, `SITE_LAUNCHER_REPO`, defaults in `site.defaults.env`) |
+| `website/web.env` | The website's own settings: the patch-notes and launcher repositories and the addon index, as site values (`SITE_PATCH_NOTES_REPO`, `SITE_LAUNCHER_REPO`, `SITE_ADDONS_INDEX_URL`, defaults in `site.defaults.env`) |
 | `website/sources.json` | The launcher's Addons tab: each addon's repository and pinned release (`"tag"`) |
 | `website/breaking-news.txt` | The game's Breaking News box on the login and character-select screens |
 | `website/games.json` | The games the launcher offers (one per flavor) and how it finds each client; `enabled: false` hides one (`/api/games`) |
