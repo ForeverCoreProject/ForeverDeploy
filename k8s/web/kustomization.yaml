@@ -46,6 +46,10 @@ patches:
       - op: add
         path: /spec/template/spec/containers/0/env/-
         value: { name: LAUNCHER_REPO, value: from-web-env }
+      # the launcher's Addons tab also lists the WoW Forever addon index (ForeverLauncher #95; an older website ignores it)
+      - op: add
+        path: /spec/template/spec/containers/0/env/-
+        value: { name: ADDONS_INDEX_URL, value: from-web-env }
       # the launcher release offered and updated to (ForeverLauncher #24): SITE_LAUNCHER_TAG, versions.env's LAUNCHER_TAG by default
       - op: add
         path: /spec/template/spec/containers/0/env/-
@@ -120,3 +124,7 @@ replacements:
     targets:
       - select: { kind: Deployment, name: web }
         fieldPaths: ["spec.template.spec.containers.[name=web].env.[name=LAUNCHER_REPO].value"]
+  - source: { kind: ConfigMap, name: web-settings, fieldPath: data.ADDONS_INDEX_URL }
+    targets:
+      - select: { kind: Deployment, name: web }
+        fieldPaths: ["spec.template.spec.containers.[name=web].env.[name=ADDONS_INDEX_URL].value"]
