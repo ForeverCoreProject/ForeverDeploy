@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.5.0](https://github.com/ForeverCoreProject/ForeverDeploy/compare/v0.4.1...v0.5.0) (2026-12-28)
+
+
+### Added
+
+* **website:** list the WoW Forever addon index in the launcher's Addons tab ([#121](https://github.com/ForeverCoreProject/ForeverDeploy/issues/121)) ([3962a04](https://github.com/ForeverCoreProject/ForeverDeploy/commit/3962a04fec07c1f7543dc164a78bb760cd925592))
+
+
+### Fixed
+
+* **website:** pass ADDONS_INDEX_URL to the website ([#123](https://github.com/ForeverCoreProject/ForeverDeploy/issues/123)) ([fd9b530](https://github.com/ForeverCoreProject/ForeverDeploy/commit/fd9b5306d7ec298d70f7766468f73b27eb138256))
+
 ## [0.4.1](https://github.com/ForeverCoreProject/ForeverDeploy/compare/v0.4.0...v0.4.1) (2026-12-26)
 
 
